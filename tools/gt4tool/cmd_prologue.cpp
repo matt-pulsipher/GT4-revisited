@@ -7,7 +7,7 @@
 //   gt4tool prologue <disc> hud        the race display's rows by mode (database/racemode_e3.db, racedetail_e3.db)
 //                                       beside Gran Turismo 3's
 
-#include "disc/core_image.h"
+#include "gt4r/disc/program_image.h"
 #include <cstdlib>
 #include "formats/model/car_model.h"
 #include "gt4r/disc/disc.h"
@@ -37,7 +37,7 @@ using Args = std::vector<std::string>;
 using gt3r::sim::exact::ProgramData;
 
 int program(Disc& disc, bool verbose) {
-    const gt3r::CoreImage core = gt3r::CoreImage::decode(disc.read_program());
+    const gt3r::CoreImage core = decode_program(disc.read_program());
     std::printf("program: load 0x%08X, entry 0x%08X, %u bytes\n", core.load_address, core.entry_point, core.image_size);
     const sim::PrologueProgram pp = sim::PrologueProgram::locate(core.program, core.load_address);
     std::printf("Prologue's build: %s\n", pp.recognized() ? "recognized" : "not recognized");

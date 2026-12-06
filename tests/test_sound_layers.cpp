@@ -4,7 +4,7 @@
 
 #include "test_framework.h"
 
-#include "disc/core_image.h"
+#include "gt4r/disc/program_image.h"
 #include "gt4r/audio/car_sound.h"
 #include "gt4r/audio/layer_player.h"
 #include "vfs/vfs.h"
@@ -98,7 +98,7 @@ TEST(sound_layer_crossfade_in_program) {
     bool any = false;
     for (const auto& disc : test::discs()) {
         if (disc->info().game != Game::GT4) continue;
-        const gt3r::CoreImage core = gt3r::CoreImage::decode(disc->read_program());
+        const gt3r::CoreImage core = decode_program(disc->read_program());
         std::vector<u8> ours(2 * 1025);
         for (int i = 0; i <= 1024; ++i) {
             const s16 v = s16(LayerPlayer::crossfade(i));

@@ -9,7 +9,7 @@
 //   gt4tool tables <disc> find <survey.tsv>     each site of a survey's output (made on another build): where its hash is in
 //                                               this disc's program and the address it decodes to there
 
-#include "disc/core_image.h"
+#include "gt4r/disc/program_image.h"
 #include "gt4r/disc/disc.h"
 #include "gt4r/sim/program.h"
 #include "gt4r/sim/program_code.h"
@@ -30,7 +30,7 @@ using Args = std::vector<std::string>;
 
 // The unpacked program as loaded (for scratch analysis outside the repository).
 int image(Disc& disc, const std::string& path) {
-    const gt3r::CoreImage core = gt3r::CoreImage::decode(disc.read_program());
+    const gt3r::CoreImage core = decode_program(disc.read_program());
     FILE* f = std::fopen(path.c_str(), "wb");
     if (!f) return 1;
     std::fwrite(core.program.data(), 1, core.program.size(), f);
@@ -52,7 +52,7 @@ int report(Disc& disc) {
 }
 
 int survey(Disc& disc, const std::string& path) {
-    const gt3r::CoreImage core = gt3r::CoreImage::decode(disc.read_program());
+    const gt3r::CoreImage core = decode_program(disc.read_program());
     const sim::ProgramCode code(core.program, core.load_address);
     std::ifstream in(path);
     std::string line;
@@ -79,7 +79,7 @@ int survey(Disc& disc, const std::string& path) {
 
 // Each surveyed site (name, table, routine, words, index, offset, hash, ...) looked for in this disc's program.
 int find(Disc& disc, const std::string& path) {
-    const gt3r::CoreImage core = gt3r::CoreImage::decode(disc.read_program());
+    const gt3r::CoreImage core = decode_program(disc.read_program());
     const sim::ProgramCode code(core.program, core.load_address);
     std::ifstream in(path);
     std::string line;

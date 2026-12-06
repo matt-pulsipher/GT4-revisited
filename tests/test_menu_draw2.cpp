@@ -4,7 +4,7 @@
 
 #include "test_framework.h"
 
-#include "disc/core_image.h"
+#include "gt4r/disc/program_image.h"
 #include "gt4r/menu/faces_flash.h"
 #include "gt4r/menu/faces_graph.h"
 #include "gt4r/menu/font.h"
@@ -208,7 +208,7 @@ TEST(disc_menu_text_layout) {
             if (g.y > two.glyphs.front().y + 5) min_second = std::min(min_second, g.x);
         CHECK(min_second > two.glyphs.front().x + 20);
         // The program's button colours.
-        const gt3r::CoreImage core = gt3r::CoreImage::decode(disc->read_program());
+        const gt3r::CoreImage core = decode_program(disc->read_program());
         const std::optional<std::array<menu::TextColor, 4>> buttons = menu::find_button_colors(core.program);
         CHECK(buttons.has_value());
         if (buttons) CHECK((*buttons)[1].r > 200 && (*buttons)[1].g < 100); // the circle is red

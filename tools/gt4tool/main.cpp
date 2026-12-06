@@ -26,6 +26,7 @@
 #include "formats/png_writer.h"
 #include "formats/tex1.h"
 #include "gt4r/disc/disc.h"
+#include "gt4r/disc/program_image.h"
 #include "gt4r/formats/course/course_file.h"
 #include "gt4r/formats/course/runway.h"
 #include "gt4r/formats/db/specdb.h"
@@ -115,8 +116,8 @@ int cmd_info(Disc& disc, const Args&) {
     for (const ImageFile& f : disc.files()) bytes += f.size, stored += f.stored_size, packed += f.packed;
     std::printf("  total    %zu files (%zu packed), %.2f GB on the disc, %.2f GB unpacked\n", disc.files().size(), packed,
                 double(stored) / 1e9, double(bytes) / 1e9);
-    const gt3r::CoreImage core = gt3r::CoreImage::decode(disc.read_program());
-    std::printf("  program  CORE.GT4: load 0x%08X, entry 0x%08X, %u bytes\n", core.load_address, core.entry_point, core.image_size);
+    const gt3r::CoreImage core = decode_program(disc.read_program());
+    std::printf("  program  %s: load 0x%08X, entry 0x%08X, %u bytes\n", disc.program_name().c_str(), core.load_address, core.entry_point, core.image_size);
     return 0;
 }
 
@@ -410,7 +411,7 @@ int cmd_adc(Disc& disc, const Args& a) {
         if (e.path.size() < 4 || e.path.compare(e.path.size() - 4, 4, ".adc") != 0) continue;
         const Bytes data = disc.volume().read(e);
         const int v = script::Script::version_of(data);
-        if (v != 5) {
+        if (!script::Script::supported_version(v)) {
             ++other[v];
             continue;
         }
@@ -474,7 +475,7 @@ int cmd_run(Disc& disc, const Args& a) {
     for (const gt3r::Volume::Entry& e : disc.volume().entries()) {
         if (e.path.size() < 4 || e.path.compare(e.path.size() - 4, 4, ".adc") != 0) continue;
         const Bytes data = disc.volume().read(e);
-        if (script::Script::version_of(data) != 5) continue;
+        if (!script::Script::supported_version(script::Script::version_of(data))) continue;
         script::Vm vm(script_loader(disc));
         vm.stub_natives = true, vm.budget = 5'000'000;
         try {

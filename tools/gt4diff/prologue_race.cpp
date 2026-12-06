@@ -2,7 +2,7 @@
 
 #include "prologue_race.h"
 
-#include "disc/core_image.h"
+#include "gt4r/disc/program_image.h"
 #include "gt4r/formats/course/course_file.h"
 #include "gt4r/formats/db/car_parts.h"
 #include "gt4r/sim/program.h"
@@ -47,7 +47,7 @@ bool is_prologue(Disc& disc) {
 }
 
 void boot(Ee& ee, Disc& disc) {
-    const gt3r::CoreImage core = gt3r::CoreImage::decode(disc.read_program());
+    const gt3r::CoreImage core = decode_program(disc.read_program());
     ee.load_program(core.program, core.load_address, kTextEnd, kBssStart, kBssEnd, kGp);
     ee.hle(
         kMemset,

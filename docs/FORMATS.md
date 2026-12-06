@@ -23,6 +23,11 @@ dual-layer Gran Turismo Concept disc).
 
 Prologue is a single layer with one `GT4.VOL` (2,592 files).
 
+The Online Public Beta (`SCUS_974.36`) has no `CORE.GT4`: its `BOOT2` file (`SCUS_974.36`) is
+an uncompressed 32-bit little-endian MIPS ELF executable loaded directly (`src/gt4r/disc/program_image.*`),
+paired with a paged `GT4.VOL` (index at page `0x22B7`). Its fingerprint hashes that ELF and the
+volume's index bytes.
+
 ## Volumes ✅ (`src/gt4r/disc/archive_index.*`)
 
 A volume starts with a table of contents in Gran Turismo 3's layout (magic `0xACB990AD`,

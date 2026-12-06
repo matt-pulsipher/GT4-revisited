@@ -3,7 +3,7 @@
 
 #include "test_framework.h"
 
-#include "disc/core_image.h"
+#include "gt4r/disc/program_image.h"
 #include "gt4r/race/race_display.h"
 
 using namespace gt4r;
@@ -12,7 +12,7 @@ TEST(disc_race_display_points_rows) {
     int checked = 0;
     for (const std::unique_ptr<Disc>& d : test::discs()) {
         if (d->info().game != Game::GT4) continue;
-        const gt3r::CoreImage core = gt3r::CoreImage::decode(d->read_program());
+        const gt3r::CoreImage core = decode_program(d->read_program());
         const race::DisplayLayout l = race::read_single_race_layout(core.program, core.load_address);
         CHECK(l.valid());
         const race::DisplayPlace* title = l.find(race::element::kPointsTitle);

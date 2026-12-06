@@ -4,7 +4,7 @@
 
 #include <cstdlib>
 
-#include "disc/core_image.h"
+#include "gt4r/disc/program_image.h"
 #include "gt4r/formats/course/course_file.h"
 #include "gt4r/formats/db/car_parts.h"
 #include "gt4r/sim/ground.h"
@@ -68,7 +68,7 @@ db::SpecDb open_db(Disc& disc) {
 }
 
 void boot(Ee& ee, Disc& disc, db::SpecDb& sdb) {
-    const gt3r::CoreImage core = gt3r::CoreImage::decode(disc.read_program());
+    const gt3r::CoreImage core = decode_program(disc.read_program());
     // Only programs with an address map run (program_map.h: v1.01's own, Japan's): another build's routines are elsewhere.
     const std::optional<sim::Release> release = sim::release_of(core.program, core.load_address);
     if (release != sim::Release::Us && release != sim::Release::Japan)

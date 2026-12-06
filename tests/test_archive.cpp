@@ -6,6 +6,7 @@
 #include "formats/tex1.h"
 #include "gt4r/disc/archive_image.h"
 #include "gt4r/disc/archive_index.h"
+#include "gt4r/disc/program_image.h"
 
 #include <zlib.h>
 
@@ -213,6 +214,69 @@ TEST(image_presents_files_plain) {
     const std::vector<std::string> top = vol.list_dir("");
     CHECK(top == (std::vector<std::string>{"crs/", "photo/", "projects/"}));
     CHECK(vol.list_dir("crs") == (std::vector<std::string>{"akasaka", "none"}));
+}
+
+TEST(elf_program_decodes) {
+    auto put16 = [](Bytes& b, size_t at, u16 v) { std::memcpy(b.data() + at, &v, 2); };
+    auto put32 = [](Bytes& b, size_t at, u32 v) { std::memcpy(b.data() + at, &v, 4); };
+    // A small 32-bit little-endian MIPS executable with three PT_LOAD segments: code at 0x100000,
+    // data+bss at 0x100040, and an overlay at 0x100044 (file order wins).
+    Bytes elf(0x200, 0);
+    elf[0] = 0x7F, elf[1] = 'E', elf[2] = 'L', elf[3] = 'F';
+    elf[4] = 1, elf[5] = 1, elf[6] = 1; // 32-bit, LE, version 1
+    put16(elf, 16, 2);                  // ET_EXEC
+    put16(elf, 18, 8);                  // EM_MIPS
+    put32(elf, 20, 1);                  // EV_CURRENT
+    put32(elf, 24, 0x100008);           // e_entry
+    put32(elf, 28, 0x40);               // e_phoff
+    put16(elf, 42, 32);                 // e_phentsize
+    put16(elf, 44, 3);                  // e_phnum
+    auto ph = [&](size_t idx, u32 off, u32 vaddr, u32 filesz, u32 memsz) {
+        const size_t at = 0x40 + idx * 32;
+        put32(elf, at + 0, 1); // PT_LOAD
+        put32(elf, at + 4, off);
+        put32(elf, at + 8, vaddr);
+        put32(elf, at + 16, filesz);
+        put32(elf, at + 20, memsz);
+    };
+    ph(0, 0x100, 0x100000, 0x10, 0x10);
+    ph(1, 0x120, 0x100040, 0x10, 0x20); // 0x10 bytes file + 0x10 bytes BSS
+    ph(2, 0x140, 0x100044, 0x04, 0x04); // overlays 0x100044..0x100047
+    put32(elf, 0x108, 0x03E00008);      // jr ra at entry
+    put32(elf, 0x120, 0x11223344);
+    put32(elf, 0x124, 0x55667788);
+    put32(elf, 0x140, 0xAABBCCDD);
+
+    CHECK(is_elf_program(elf));
+    const gt3r::CoreImage img = decode_program(elf);
+    auto word_at = [&](u32 addr) {
+        u32 v = 0;
+        std::memcpy(&v, img.program.data() + (addr - img.load_address), 4);
+        return v;
+    };
+    CHECK(img.load_address == 0x100000 && img.entry_point == 0x100008 && img.program.size() == 0x50);
+    CHECK(word_at(0x100008) == 0x03E00008);
+    CHECK(word_at(0x100040) == 0x11223344);
+    CHECK(word_at(0x100044) == 0xAABBCCDD);
+    CHECK(word_at(0x100048) == 0);
+
+    // Non-ELF, wrong architecture, and truncated payloads are rejected.
+    auto fails_decode = [](const Bytes& b) {
+        try {
+            decode_program(b);
+        } catch (const FormatError&) {
+            return true;
+        }
+        return false;
+    };
+    Bytes not_elf = elf;
+    not_elf[0] = 0;
+    CHECK(!is_elf_program(not_elf));
+    Bytes wrong_arch = elf;
+    put16(wrong_arch, 18, 3); // EM_386
+    CHECK(fails_decode(wrong_arch));
+    Bytes short_elf(elf.begin(), elf.begin() + 0x110);
+    CHECK(fails_decode(short_elf));
 }
 
 TEST(disc_files_read_whole) {

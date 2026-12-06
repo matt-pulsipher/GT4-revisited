@@ -16,7 +16,7 @@
 #include "gt4r/sim/rules_wear.h"
 #include "gt4r/sim/session.h"
 
-#include "disc/core_image.h"
+#include "gt4r/disc/program_image.h"
 
 #include <array>
 #include <cmath>
@@ -171,7 +171,7 @@ TEST(disc_split_layouts) {
     const std::vector<u8> zeros(0x700000);
     CHECK(!race::read_split_layout(zeros, 0x100000, false).valid() && !race::read_split_layout(zeros, 0x100000, true).valid());
     for (const auto& disc : test::reference_discs()) {
-        const gt3r::CoreImage core = gt3r::CoreImage::decode(disc->read_program());
+        const gt3r::CoreImage core = decode_program(disc->read_program());
         if (disc->info().serial.rfind("SCUS_973.28", 0) != 0) {
             CHECK(!race::read_split_layout(core.program, core.load_address, false).valid());
             continue;

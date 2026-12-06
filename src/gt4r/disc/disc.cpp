@@ -7,6 +7,7 @@
 #include "disc/chd_image.h"
 #include "disc/disc.h"
 #include "gt4r/disc/archive_index.h"
+#include "gt4r/disc/program_image.h"
 
 #include <algorithm>
 #include <set>
@@ -100,10 +101,25 @@ std::unique_ptr<Disc> Disc::open_image(const std::string& path, std::string& pro
         info.video = doc.get("", "VMODE").value_or("");
     }
 
-    // The volumes: every *.VOL in the layers' roots with the volume magic, in layer order.
-    const auto core = disc->find_file("CORE.GT4");
+    // The program (CORE.GT4, or the BOOT2 ELF when the release has no CORE.GT4) and every *.VOL in
+    // the layers' roots with the volume magic, in layer order.
+    auto prog = disc->find_file("CORE.GT4");
+    std::string program_name = "CORE.GT4";
+    bool boot_elf = false;
     gt3r::Sha256 hash;
-    if (core) hash.update(core->first->read(core->second));
+    if (prog) {
+        hash.update(prog->first->read(prog->second));
+    } else if (!disc->find_file("CORE.GT3") && !info.serial.empty()) {
+        if (auto boot = disc->find_file(info.serial)) {
+            const Bytes bytes = boot->first->read(boot->second);
+            if (is_elf_program(bytes)) {
+                prog = boot;
+                program_name = info.serial;
+                boot_elf = true;
+                hash.update(bytes);
+            }
+        }
+    }
     std::vector<ImageFile> files;
     std::set<std::string> seen;
     for (gt3r::Iso9660* fs : disc->file_systems())
@@ -140,10 +156,11 @@ std::unique_ptr<Disc> Disc::open_image(const std::string& path, std::string& pro
             LOG_INFO("%s: %zu files (%s)", v.name.c_str(), v.files, v.paged ? "paged index" : "front table");
             disc->volumes_.push_back(std::move(v));
         }
-    if (!core || disc->volumes_.empty()) {
+    if (!prog || disc->volumes_.empty() || (boot_elf && !disc->volumes_[0].paged)) {
         LOG_WARN("%s: no CORE.GT4 and GT4.VOL (%s)", path.c_str(), info.serial.empty() ? "no SYSTEM.CNF" : info.serial.c_str());
         throw DiscMessage(disc->find_file("CORE.GT3") ? kGt3Disc : kOtherGame);
     }
+    disc->program_name_ = std::move(program_name);
     {
         const std::array<u8, 32> d = hash.finish();
         static constexpr char kHex[] = "0123456789abcdef";
@@ -191,14 +208,15 @@ const ImageFile* Disc::file(const std::string& path) const {
 }
 
 Bytes Disc::read_program() {
-    const auto core = find_file("CORE.GT4");
-    if (!core) throw FormatError("CORE.GT4 missing");
-    return core->first->read(core->second);
+    const std::string& name = program_name_.empty() ? std::string("CORE.GT4") : program_name_;
+    const auto prog = find_file(name);
+    if (!prog) throw FormatError(name + " missing");
+    return prog->first->read(prog->second);
 }
 
 namespace {
 
-std::shared_ptr<const gt3r::CoreImage> unpack(const Bytes& core) { return std::make_shared<const gt3r::CoreImage>(gt3r::CoreImage::decode(core)); }
+std::shared_ptr<const gt3r::CoreImage> unpack(const Bytes& core) { return std::make_shared<const gt3r::CoreImage>(decode_program(core)); }
 
 } // namespace
 

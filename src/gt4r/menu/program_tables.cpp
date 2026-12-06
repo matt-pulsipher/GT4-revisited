@@ -1,6 +1,6 @@
 #include "gt4r/menu/program_tables.h"
 
-#include "disc/core_image.h"
+#include "gt4r/disc/program_image.h"
 
 #include <cstring>
 #include <vector>
@@ -79,7 +79,7 @@ ProgramTables ProgramTables::find(ByteSpan image, u32 load_address) {
 
 ProgramTables ProgramTables::from_core(ByteSpan core_file) {
     try {
-        const gt3r::CoreImage core = gt3r::CoreImage::decode(core_file);
+        const gt3r::CoreImage core = decode_program(core_file);
         return find(core.program, core.load_address);
     } catch (const std::exception&) {
         return {};

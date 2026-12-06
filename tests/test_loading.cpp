@@ -3,7 +3,7 @@
 
 #include "test_framework.h"
 
-#include "disc/core_image.h"
+#include "gt4r/disc/program_image.h"
 #include "gt4r/audio/render.h"
 #include "gt4r/audio/race_sound.h"
 #include "gt4r/audio/sound_library.h"
@@ -29,7 +29,7 @@ TEST(disc_program_unpacked_once) {
         b = disc->program_image();
         other.join();
         CHECK(a && a == b);
-        const gt3r::CoreImage own = gt3r::CoreImage::decode(disc->read_program());
+        const gt3r::CoreImage own = decode_program(disc->read_program());
         CHECK(a->program == own.program && a->load_address == own.load_address);
         // Every reader of the program's tables holds that one image.
         const sim::Program p = sim::Program::load(*disc), q = p;

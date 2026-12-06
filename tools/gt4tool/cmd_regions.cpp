@@ -8,7 +8,7 @@
 //       build the pair), for analysis outside the repository.
 
 #include "base/file.h"
-#include "disc/core_image.h"
+#include "gt4r/disc/program_image.h"
 #include "gt4r/disc/disc.h"
 #include "gt4r/sim/program_code.h"
 
@@ -55,7 +55,7 @@ int map(Disc& disc, const Args& a) {
         std::fprintf(stderr, "cannot read %s\n", a[1].c_str());
         return 1;
     }
-    const gt3r::CoreImage core = gt3r::CoreImage::decode(disc.read_program());
+    const gt3r::CoreImage core = decode_program(disc.read_program());
     const sim::ProgramCode rc(*ref, 0x100000), dc(core.program, core.load_address);
     // The reference's routines.
     struct Fn {

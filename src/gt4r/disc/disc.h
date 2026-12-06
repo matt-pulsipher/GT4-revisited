@@ -66,7 +66,9 @@ public:
     const std::vector<VolumeInfo>& volumes() const { return volumes_; }
     // A file by its path; null when the disc has none.
     const ImageFile* file(const std::string& path) const;
-    // The disc's packed game program (CORE.GT4). Reference data: the engine never executes it.
+    // The disc's game program (CORE.GT4, or the BOOT2 ELF when the release has no CORE.GT4).
+    // Reference data: the engine never executes it.
+    const std::string& program_name() const { return program_name_; }
     Bytes read_program();
     // The same unpacked: worked out once, at the first call or by prepare_program()'s thread. Throws as decoding does.
     std::shared_ptr<const gt3r::CoreImage> program_image();
@@ -88,6 +90,7 @@ private:
     std::vector<VolumeInfo> volumes_;
     std::unordered_map<std::string, size_t> by_path_;
     DiscInfo info_;
+    std::string program_name_;
     std::mutex program_mutex_;
     std::shared_future<std::shared_ptr<const gt3r::CoreImage>> program_;
 };
