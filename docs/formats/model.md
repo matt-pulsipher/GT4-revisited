@@ -179,10 +179,15 @@ race's driver sets.
   drawn with the bones; another name (`careerPos` on the oil change's cart) draws model `value`
   at the motion node of that name.
 - **Shape flags** (+0x08): 0x8000 a vertex block follows each packet's VIF data (outside the
-  packet's quadword count; the next packet starts at the next 16 bytes); 0x2000 the packed block,
-  else the float one (`man_shadow.mdl`); 0x4000 ❓ the EE-built unpacks' mask (0x49D448). The
+  packet's quadword count; the next packet starts at the next 16 bytes); 0x4000 VIF-stream skin
+  block (Online Public Beta); 0x2000 the packed block, else the float one (`man_shadow.mdl`). The
   packets themselves hold the GIF tag, the strips and the texture coordinates (or, for kind 2,
   the reflection pass's colours).
+- **The VIF-stream block** (flags 0x4000): f32 position scale (+0x00), u8 vertices (+0x04), u8
+  normals' destination (+0x05), padding to +0x10, DMA END tag whose low u16 is `qwc` (+0x10),
+  then a VIF stream from +0x18 to +0x20 + `qwc` x 16 containing chunks of up to 32 vertices
+  unpacked to VU addresses 0x80 (V3-16 positions x scale), 0x81 (V3-8 normals / 127), 0x82 (V4-5
+  three 5-bit weights / 16), and 0x83 (V3-8 unsigned bone matrix offsets >> 2, 0xFF unused).
 - **The packed block** (0x49DA60 → 0x49DCB0 / 0x49DB08): f32 position scale (1.00003e-4), u8
   vertices (the strips' total), u8 the normals' place (0x80 lit, 0x40 the reflection pass's UV
   slot, 0 none); then groups until the count: u8 count (| 0x80: another group follows), u8 4, u8

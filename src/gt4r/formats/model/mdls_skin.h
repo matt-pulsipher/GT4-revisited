@@ -21,9 +21,10 @@
 
 namespace gt4r::mdls {
 
-// Shape flags (shape +0x08): 0x8000 a vertex block follows each packet; with 0x2000 the packed
-// layout, without it the float one.
-constexpr u32 kShapeSkinned = 0x8000, kShapeSkinPacked = 0x2000;
+// Shape flags (shape +0x08): 0x8000 a vertex block follows each packet; with 0x4000 the
+// Online Public Beta VIF-stream layout (V3-16 positions, V3-8 normals, V4-5 weights, V3-8 bone
+// matrix offsets), else with 0x2000 the packed layout, else the float layout.
+constexpr u32 kShapeSkinned = 0x8000, kShapeSkinVif = 0x4000, kShapeSkinPacked = 0x2000;
 
 struct Bone {
     std::string name;
@@ -62,7 +63,8 @@ struct SkinBlock {
     size_t end = 0; // the byte after the block
 };
 // The block at `at` (a packet's offset + its quadwords x 16). Throws FormatError.
-SkinBlock read_skin_block(ByteSpan mdls, size_t at, bool packed);
+SkinBlock read_skin_block(ByteSpan mdls, size_t at, u32 flags);
+inline SkinBlock read_skin_block(ByteSpan mdls, size_t at, bool packed) { return read_skin_block(mdls, at, packed ? kShapeSkinPacked : 0); }
 
 // Every skinned vertex of a set by its stored position and normal (the floats to_gtm1 writes), so
 // the vertices of the set's decoded model can be found again.

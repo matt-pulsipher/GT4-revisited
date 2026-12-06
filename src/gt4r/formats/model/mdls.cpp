@@ -707,7 +707,7 @@ Bytes to_gtm1(ByteSpan mdls, ConvertStats* stats, const Scene& scene) {
             ++st.packets;
             const u32 shape_flags = rd16(src, so + 8);
             std::optional<SkinBlock> skin;
-            if (shape_flags & kShapeSkinned) skin = read_skin_block(src, po + size_t(qwc) * 16, (shape_flags & kShapeSkinPacked) != 0);
+            if (shape_flags & kShapeSkinned) skin = read_skin_block(src, po + size_t(qwc) * 16, shape_flags);
             const bool p = rewrite_packet(src.subspan(po, size_t(qwc) * 16), scale, (shape_flags & 0x80) != 0 && scale > 0, scene.color_scale,
                                           weight, packets[k], st, skin ? &*skin : nullptr);
             st.packed_packets += p;

@@ -3,6 +3,7 @@
 #include "gt4r/formats/model/mdls.h"
 
 #include "base/ee_float.h"
+#include "formats/ps2/vif.h"
 
 #include <cmath>
 #include <cstdint>
@@ -61,9 +62,80 @@ std::vector<Symbol> read_symbols(ByteSpan d) {
     return out;
 }
 
-SkinBlock read_skin_block(ByteSpan d, size_t at, bool packed) {
+SkinBlock read_skin_block(ByteSpan d, size_t at, u32 flags) {
     SkinBlock b;
-    if (packed) {
+    if (flags & kShapeSkinVif) {
+        // VIF-stream skin block (flags bit 0x4000, used on Online Public Beta discs):
+        //   +0x00 f32 scale, u8 vertices, u8 normals' VU destination, u8[10]
+        //   +0x10 u16 dma_qwc (DMA END tag), then VIF stream from +0x18 to +0x20 + dma_qwc * 16:
+        //   chunks of up to 32 vertices unpacked to VU addresses 0x80 (V3-16 pos), 0x81 (V3-8
+        //   normal), 0x82 (V4-5 packed 5-bit weights / 16), 0x83 (V3-8 unsigned bone matrix
+        //   offsets in quadwords, 0xFF unused).
+        need(d, at, 0x20);
+        const float scale = f32_at(d, at);
+        const u32 n = d[at + 4];
+        b.dest = d[at + 5];
+        const size_t qwc = rd16(d, at + 0x10);
+        const size_t end = at + 0x20 + qwc * 16;
+        need(d, at, end - at);
+        ByteSpan pos, nrm, wts, bns;
+        u32 chunk_n = 0;
+        auto flush = [&] {
+            if (!chunk_n) return;
+            for (u32 i = 0; i < chunk_n; ++i) {
+                SkinVertex v;
+                v.scale = scale;
+                for (int k = 0; k < 3; ++k) {
+                    v.ipos[k] = s16(rd16(pos, size_t(i) * 6 + size_t(k) * 2));
+                    v.pos[k] = float(v.ipos[k]) * scale;
+                }
+                if (nrm.size() >= size_t(chunk_n) * 3) {
+                    for (int k = 0; k < 3; ++k) {
+                        v.inormal[k] = std::int8_t(nrm[size_t(i) * 3 + size_t(k)]);
+                        v.normal[k] = float(v.inormal[k]) / 127.0f;
+                    }
+                }
+                if (wts.size() >= size_t(chunk_n) * 2) {
+                    const u16 w = rd16(wts, size_t(i) * 2);
+                    v.weights[0] = float(w & 31) / 16.0f;
+                    v.weights[1] = float((w >> 5) & 31) / 16.0f;
+                    v.weights[2] = float((w >> 10) & 31) / 16.0f;
+                    v.weights[3] = 0.0f;
+                } else {
+                    v.weights[0] = 1.0f;
+                }
+                if (bns.size() >= size_t(chunk_n) * 3) {
+                    for (int k = 0; k < 3; ++k) {
+                        const u8 raw = bns[size_t(i) * 3 + size_t(k)];
+                        if (raw == 0xFF) v.bones[size_t(k)] = 0, v.weights[size_t(k)] = 0.0f;
+                        else v.bones[size_t(k)] = u8(raw >> 2);
+                    }
+                }
+                b.vertices.push_back(v);
+            }
+            pos = nrm = wts = bns = {};
+            chunk_n = 0;
+        };
+        for (const gt3r::ps2::VifCommand& c : gt3r::ps2::parse_vif(d.subspan(at + 0x18, end - (at + 0x18)))) {
+            if (!c.is_unpack()) continue;
+            const gt3r::ps2::VifUnpack u = c.unpack();
+            if (u.addr == 0x80 && u.vn == 2 && u.vl == 1) {
+                flush();
+                pos = u.data, chunk_n = u.count;
+            } else if (u.addr == 0x81 && u.vn == 2 && u.vl == 2) {
+                nrm = u.data;
+            } else if (u.addr == 0x82 && u.vn == 3 && u.vl == 3) {
+                wts = u.data;
+            } else if (u.addr == 0x83 && u.vn == 2 && u.vl == 2) {
+                bns = u.data;
+            }
+        }
+        flush();
+        if (b.vertices.size() != n) throw FormatError("MDLS skin: VIF block vertex count mismatch");
+        b.end = end;
+        return b;
+    }
+    if (flags & kShapeSkinPacked) {
         // f32 scale, u8 vertices, u8 the normals' place; groups: u8 count (| 0x80: another
         // follows), u8 4, u8 bone[4], then per vertex s16 position[3] x scale, (s8 normal[3] / 127
         // when they have a place), s8 weight[4] / 127.
@@ -157,7 +229,7 @@ SkinTable SkinTable::of(ByteSpan d) {
         for (u32 k = 0; k < count; ++k) {
             const size_t e = so + 0x10 + 8 * size_t(k);
             const size_t at = so + rd32(d, e) + size_t(rd16(d, e + 4)) * 16;
-            for (const SkinVertex& v : read_skin_block(d, at, (flags & kShapeSkinPacked) != 0).vertices) {
+            for (const SkinVertex& v : read_skin_block(d, at, flags).vertices) {
                 Key key{};
                 std::memcpy(&key.w[0], v.pos, 12);
                 std::memcpy(&key.w[3], v.normal, 12);
