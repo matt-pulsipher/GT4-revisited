@@ -241,6 +241,29 @@ std::shared_ptr<Reference> Module::member(Vm& vm, const Value&, const std::strin
     return nullptr;
 }
 
+std::shared_ptr<Reference> Module::element(Vm& vm, const Value&, const std::string& n) {
+    if (std::shared_ptr<Variable> cell = find(n)) return cell;
+    if (std::shared_ptr<Reference> r = vm.builtin_member(Value::of(Kind::Module, shared_from_this()), n)) return r;
+    if (stubbed && !vm.probing()) return define(n, vm.make_stub((this == vm.root().get() ? std::string() : path() + "::") + n));
+    // Subscripting a plain script module for a missing key yields nil instead of a stand-in
+    // (for example, DiscountData["discount_week0"]), while assigning through it defines the slot.
+    struct Slot : Reference {
+        std::weak_ptr<Module> mod;
+        std::string name;
+        Value get(Vm&) override {
+            auto m = mod.lock();
+            std::shared_ptr<Variable> cell = m ? m->find(name) : nullptr;
+            return cell ? cell->value : Value{};
+        }
+        void set(Vm&, const Value& v) override {
+            if (auto m = mod.lock()) m->define(name, v);
+        }
+    };
+    auto s = std::make_shared<Slot>();
+    s->mod = std::static_pointer_cast<Module>(shared_from_this()), s->name = n;
+    return s;
+}
+
 Value Module::call(Vm& vm, Args args) {
     if (!is_class) throw ScriptError("not a class: " + path());
     for (const Module* m = this; m; m = m->base.get())
@@ -436,6 +459,16 @@ std::shared_ptr<Reference> string_method(const Value& self, const std::string& n
             return Value::string(std::move(t));
         });
     }
+    if (name == "beginWith" || name == "endWith") {
+        const bool begin = name == "beginWith";
+        return method(begin ? "beginWith" : "endWith", self, [begin](Vm&, V s, Args a) {
+            if (a.empty()) return Value::integer(0);
+            const std::string& t = s.as_string();
+            const std::string p = a[0].to_string();
+            if (p.size() > t.size()) return Value::integer(0);
+            return Value::integer(begin ? t.compare(0, p.size(), p) == 0 : t.compare(t.size() - p.size(), p.size(), p) == 0);
+        });
+    }
     return nullptr;
 }
 
@@ -595,6 +628,41 @@ Vm::Vm(Loader loader) : loader_(std::move(loader)) {
     auto object = std::make_shared<Module>();
     object->name = "Object", object->parent = root_, object->is_class = true;
     root_->define("Object", Value::of(Kind::Module, object));
+    // Standard Math module used by Adhoc scripts (e.g. Math::tan, Math::atan).
+    auto math = std::make_shared<Module>();
+    math->name = "Math", math->parent = root_;
+    math->define("PI", Value::number(3.14159265358979323846f));
+    auto unary_math = [&](const char* name, float (*fn)(float)) {
+        math->define(name, native(std::string("Math::") + name, [fn](Vm&, const Value&, Args a) {
+            return Value::number(a.empty() ? 0.0f : fn(value_float(a[0])));
+        }));
+    };
+    unary_math("sin", std::sin);
+    unary_math("cos", std::cos);
+    unary_math("tan", std::tan);
+    unary_math("asin", std::asin);
+    unary_math("acos", std::acos);
+    unary_math("atan", std::atan);
+    unary_math("sqrt", std::sqrt);
+    unary_math("abs", std::fabs);
+    unary_math("floor", std::floor);
+    unary_math("ceil", std::ceil);
+    unary_math("round", std::round);
+    unary_math("log", std::log);
+    unary_math("exp", std::exp);
+    math->define("atan2", native("Math::atan2", [](Vm&, const Value&, Args a) {
+        return Value::number(a.size() >= 2 ? std::atan2(value_float(a[0]), value_float(a[1])) : 0.0f);
+    }));
+    math->define("pow", native("Math::pow", [](Vm&, const Value&, Args a) {
+        return Value::number(a.size() >= 2 ? std::pow(value_float(a[0]), value_float(a[1])) : 0.0f);
+    }));
+    math->define("min", native("Math::min", [](Vm&, const Value&, Args a) {
+        return Value::number(a.size() >= 2 ? std::min(value_float(a[0]), value_float(a[1])) : 0.0f);
+    }));
+    math->define("max", native("Math::max", [](Vm&, const Value&, Args a) {
+        return Value::number(a.size() >= 2 ? std::max(value_float(a[0]), value_float(a[1])) : 0.0f);
+    }));
+    root_->define("Math", Value::of(Kind::Module, math));
 }
 
 Vm::~Vm() { root_->clear(); }
@@ -997,6 +1065,7 @@ Vm::Step Vm::execute(Task& t, Frame& f) {
             if (++instructions > budget) fail(f, pc, "the script does not end");
             switch (in.op) {
             case Op::Nop:
+            case Op::SourceFile:
                 break;
             case Op::IntConst:
                 st.push_back(Value::integer(s32(in.value)));
@@ -1010,12 +1079,20 @@ Vm::Step Vm::execute(Task& t, Frame& f) {
             case Op::NilConst:
                 st.emplace_back();
                 break;
-            case Op::VariablePush: {
+            case Op::VariablePush:
+            case Op::VariableEval: {
                 if (in.value >= f.slots.size()) f.slots.resize(in.value + 1);
                 std::shared_ptr<Reference>& slot = f.slots[in.value];
                 // One name: a variable of this block. A path: a name in reach, found once.
                 if (!slot) slot = in.symbols.size() < 2 ? std::make_shared<Variable>() : resolve(f, in.symbols);
-                st.push_back(reference(slot));
+                if (in.op == Op::VariableEval) {
+                    f.evaluated = slot, f.evaluated_at = pc;
+                    const auto cell = std::dynamic_pointer_cast<Variable>(slot);
+                    if (cell && cell->value.kind == Kind::Reference && dynamic_cast<Pointer*>(cell->value.p.get())) st.push_back(cell->value);
+                    else st.push_back(slot->get(*this));
+                } else {
+                    st.push_back(reference(slot));
+                }
                 break;
             }
             case Op::Eval:
@@ -1029,22 +1106,44 @@ Vm::Step Vm::execute(Task& t, Frame& f) {
                     else st.back() = deref(*this, std::move(st.back()));
                 }
                 break;
-            case Op::AttributePush: {
+            case Op::AttributePush:
+            case Op::AttributeEval: {
+                const bool evaluate = in.op == Op::AttributeEval;
                 // `x.value` of a number or a string is the variable it was just read from
                 // (`count.value = 3` assigns `count`: in the program a number is an object and
                 // `value` what it holds).
-                if (in.text == "value" && f.evaluated && f.evaluated_at + 1 == pc && !st.empty()) {
+                const bool single_value = in.symbols.empty() ? in.text == "value" : (in.symbols.size() == 1 && in.symbols[0] == "value");
+                if (single_value && f.evaluated && f.evaluated_at + 1 == pc && !st.empty()) {
                     const Kind k = st.back().kind;
                     if (k == Kind::Nil || k == Kind::Int || k == Kind::Float || k == Kind::String) {
-                        st.back() = reference(f.evaluated);
+                        if (!evaluate) st.back() = reference(f.evaluated);
                         break;
                     }
                 }
-                const Value of = deref(*this, pop());
-                std::shared_ptr<Reference> r = of.p ? of.p->dotted(*this, of, in.text) : nullptr;
-                if (!r) r = member(of, in.text);
-                if (!r) fail(f, pc, "no \"" + in.text + "\" in " + of.to_string());
-                st.push_back(reference(std::move(r)));
+                Value of = deref(*this, pop());
+                auto lookup = [&](const Value& target, const std::string& attr) -> std::shared_ptr<Reference> {
+                    std::shared_ptr<Reference> r = target.p ? target.p->dotted(*this, target, attr) : nullptr;
+                    if (!r) r = member(target, attr);
+                    if (!r) fail(f, pc, "no \"" + attr + "\" in " + target.to_string());
+                    return r;
+                };
+                std::shared_ptr<Reference> r;
+                if (in.symbols.empty()) {
+                    r = lookup(of, in.text);
+                } else {
+                    for (size_t i = 0; i < in.symbols.size(); ++i) {
+                        r = lookup(of, in.symbols[i]);
+                        if (i + 1 < in.symbols.size()) of = r->get(*this);
+                    }
+                }
+                if (evaluate) {
+                    f.evaluated = r, f.evaluated_at = pc;
+                    const auto cell = std::dynamic_pointer_cast<Variable>(r);
+                    if (cell && cell->value.kind == Kind::Reference && dynamic_cast<Pointer*>(cell->value.p.get())) st.push_back(cell->value);
+                    else st.push_back(r->get(*this));
+                } else {
+                    st.push_back(reference(std::move(r)));
+                }
                 break;
             }
             case Op::Assign: {
@@ -1065,7 +1164,7 @@ Vm::Step Vm::execute(Task& t, Frame& f) {
                 for (u32 i = 0; i < in.value; ++i) {
                     const Value& to = st[st.size() - in.value + i];
                     if (to.kind != Kind::Reference) fail(f, pc, "assignment to a value");
-                    Value item = items ? (i < items->size() ? (*items)[i] : Value{}) : is_stub(v) ? v : Value{};
+                    Value item = items ? (i < items->size() ? (*items)[i] : Value{}) : (i == 0 || is_stub(v)) ? v : Value{};
                     static_cast<Reference*>(to.p.get())->set(*this, item);
                 }
                 st.resize(st.size() - in.value);
@@ -1307,9 +1406,9 @@ void Vm::note_test(const Frame& f, size_t pc, const Value& v, const char* what) 
 
 Value Vm::binary(const std::string& op, const Value& a, const Value& b) {
     if (op == "[]") {
-        if (a.kind == Kind::Array && b.kind == Kind::Int) {
+        if (a.kind == Kind::Array && (b.kind == Kind::Int || b.kind == Kind::Float || b.kind == Kind::String)) {
             auto e = std::make_shared<Element>();
-            e->array = std::static_pointer_cast<Array>(a.p), e->index = b.i;
+            e->array = std::static_pointer_cast<Array>(a.p), e->index = value_int(b);
             return reference(std::move(e));
         }
         if (a.kind == Kind::String && b.kind == Kind::Int) {
@@ -1317,6 +1416,7 @@ Value Vm::binary(const std::string& op, const Value& a, const Value& b) {
             if (b.i < 0 || size_t(b.i) >= s.size()) throw ScriptError("index outside a string");
             return Value::string(s.substr(size_t(b.i), 1));
         }
+        if (a.kind == Kind::Module && b.kind == Kind::Nil) return Value{};
         if (a.p && b.kind == Kind::String) // a member by name: page["open"], Root["Grid1"]
             if (std::shared_ptr<Reference> r = a.kind == Kind::Module ? a.p->element(*this, a, b.as_string()) : member(a, b.as_string())) return reference(std::move(r));
         if (is_stub(a)) return reference(a.p->member(*this, a, "[]"));

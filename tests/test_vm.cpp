@@ -358,6 +358,67 @@ TEST(vm_variables_passed_as_themselves) {
     CHECK(seen.kind == script::Kind::Int && seen.i == 7);
 }
 
+// Adhoc v7 instructions (SOURCE_FILE, VARIABLE_EVAL, ATTRIBUTE_EVAL, multi-symbol ATTRIBUTE_PUSH),
+// plain module subscripting yielding nil on a miss, and numeric-string array indexing.
+TEST(vm_v7_ops_and_subscripts) {
+    using I = script::Instruction;
+    auto vareval = [](std::vector<std::string> path, u32 slot) {
+        I i = in(Op::VariableEval, slot);
+        i.symbols = std::move(path);
+        return i;
+    };
+    auto attreval = [](std::vector<std::string> path) {
+        I i = in(Op::AttributeEval);
+        i.symbols = std::move(path);
+        return i;
+    };
+    auto attrpush = [](std::vector<std::string> path) {
+        I i = in(Op::AttributePush);
+        i.symbols = std::move(path);
+        return i;
+    };
+    script::Vm vm;
+    vm.stub_natives = true;
+    vm.run(block(8, {
+        in(Op::SourceFile, "extra.ad"),
+        module({"v7"}),
+        // static box = 10; box.value = 25; (VARIABLE_EVAL + ATTRIBUTE_PUSH("value") + ASSIGN)
+        in(Op::StaticDefine, "box"), name(0, "box"), in(Op::IntConst, 10), in(Op::Assign), in(Op::Pop),
+        vareval({"box", "box"}, 0), attrpush({"value"}), in(Op::IntConst, 25), in(Op::Assign), in(Op::Pop),
+        // static len = "abcd".size (ATTRIBUTE_EVAL)
+        in(Op::StaticDefine, "len"), name(1, "len"), in(Op::StringConst, "abcd"), attreval({"size"}), in(Op::Assign), in(Op::Pop),
+        // static miss = v7["absent"]; static nilk = v7[nil]; v7["added"] = 99
+        in(Op::StaticDefine, "miss"), name(2, "miss"), vareval({"v7", "v7"}, 3), in(Op::StringConst, "absent"),
+        in(Op::BinaryOperator, "[]"), in(Op::Eval), in(Op::Assign), in(Op::Pop),
+        in(Op::StaticDefine, "nilk"), name(4, "nilk"), vareval({"v7", "v7"}, 3), in(Op::NilConst),
+        in(Op::BinaryOperator, "[]"), in(Op::Eval), in(Op::Assign), in(Op::Pop),
+        vareval({"v7", "v7"}, 3), in(Op::StringConst, "added"), in(Op::BinaryOperator, "[]"), in(Op::IntConst, 99), in(Op::Assign), in(Op::Pop),
+        // static elem = ["zero", "one", "two"]["1"]
+        in(Op::StaticDefine, "elem"), name(5, "elem"),
+        in(Op::StringConst, "zero"), in(Op::StringConst, "one"), in(Op::StringConst, "two"), in(Op::ArrayPush, 3),
+        in(Op::StringConst, "1"), in(Op::BinaryOperator, "[]"), in(Op::Eval), in(Op::Assign), in(Op::Pop),
+        // [first, second] = 1 (non-array scalar goes to first, nil to the rest)
+        in(Op::StaticDefine, "s0"), in(Op::StaticDefine, "s1"),
+        name(6, "s0"), name(7, "s1"), in(Op::IntConst, 1), in(Op::ListAssign, 2), in(Op::Pop),
+        in(Op::SetState, 0),
+    }));
+    CHECK(vm.lookup("v7::box").kind == script::Kind::Int && vm.lookup("v7::box").i == 25);
+    CHECK(vm.lookup("v7::len").kind == script::Kind::Int && vm.lookup("v7::len").i == 4);
+    CHECK(vm.lookup("v7::miss").is_nil() && vm.lookup("v7::nilk").is_nil());
+    CHECK(vm.lookup("v7::added").kind == script::Kind::Int && vm.lookup("v7::added").i == 99);
+    CHECK(vm.lookup("v7::elem").as_string() == "one");
+    CHECK(vm.lookup("v7::s0").kind == script::Kind::Int && vm.lookup("v7::s0").i == 1 && vm.lookup("v7::s1").is_nil());
+    auto call = [&](const script::Value& of, const char* method, std::vector<script::Value> args) { return vm.call(vm.attribute(of, method), args); };
+    CHECK(call(script::Value::string("100.0miles"), "endWith", {script::Value::string("miles")}).i == 1);
+    CHECK(call(script::Value::string("100.0km"), "endWith", {script::Value::string("miles")}).i == 0);
+    CHECK(call(script::Value::string(" hello"), "beginWith", {script::Value::string(" ")}).i == 1);
+    CHECK(call(script::Value::string("hello"), "beginWith", {script::Value::string(" ")}).i == 0);
+    const script::Value math = vm.lookup("Math");
+    CHECK(math.kind == script::Kind::Module && std::abs(vm.attribute(math, "PI").f - 3.14159265f) < 1e-5f);
+    CHECK(std::abs(call(math, "atan", {call(math, "tan", {script::Value::number(0.5f)})}).f - 0.5f) < 1e-5f);
+    CHECK(std::abs(call(math, "sqrt", {script::Value::integer(9)}).f - 3.0f) < 1e-5f);
+}
+
 // Every script of the discs runs its top level (the program's own classes stood in for), and
 // the boot project's course list is what its script builds.
 TEST(disc_scripts_run) {
@@ -373,7 +434,7 @@ TEST(disc_scripts_run) {
         size_t ran = 0, stopped = 0;
         for (const gt3r::Volume::Entry& e : disc->volume().entries()) {
             if (e.path.size() < 4 || e.path.compare(e.path.size() - 4, 4, ".adc") != 0) continue;
-            if (script::Script::version_of(disc->volume().read(e)) != 5) continue;
+            if (!script::Script::supported_version(script::Script::version_of(disc->volume().read(e)))) continue;
             script::Vm vm(loader);
             vm.stub_natives = true, vm.budget = 5'000'000; // a stand-in's answers can keep a loop going
             try {

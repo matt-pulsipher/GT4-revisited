@@ -89,7 +89,31 @@ TEST(script_reads) {
     Bytes bad = file;
     bad[0x21 + 4] = 99; // the first instruction's opcode
     CHECK(fails(bad));
+    Bytes v5_v7op = file;
+    v5_v7op[0x21 + 4] = u8(script::Op::SourceFile); // v7-only opcode rejected in v5
+    CHECK(fails(v5_v7op));
     CHECK(script::Script::version_of(Bytes{'M', 'D', 'L', 'S', '0', '0', '5', 0}) == 0);
+}
+
+TEST(script_v7_reads) {
+    Writer w;
+    w.b = {'A', 'D', 'C', 'H', '0', '0', '7', 0};
+    w.name("v7.ad"), w.word(0), w.word(2), w.word(2), w.word(4);
+    w.in(1, script::Op::SourceFile), w.name("sub.ad");
+    w.in(2, script::Op::VariableEval), w.word(1), w.name("obj"), w.word(0);
+    w.in(2, script::Op::AttributePush), w.word(2), w.name("inner"), w.name("value");
+    w.in(3, script::Op::AttributeEval), w.word(1), w.name("size");
+    CHECK(script::Script::version_of(w.b) == 7 && script::Script::supported_version(7));
+    const script::Script s = script::Script::parse(w.b);
+    const script::Code& c = s.code;
+    CHECK(c.instructions.size() == 4);
+    CHECK(c.instructions[0].op == script::Op::SourceFile && c.instructions[0].text == "sub.ad");
+    CHECK(c.instructions[1].op == script::Op::VariableEval && c.instructions[1].symbols == std::vector<std::string>{"obj"} && c.instructions[1].value == 0);
+    CHECK(c.instructions[2].op == script::Op::AttributePush && c.instructions[2].symbols == (std::vector<std::string>{"inner", "value"}));
+    CHECK(c.instructions[3].op == script::Op::AttributeEval && c.instructions[3].symbols == std::vector<std::string>{"size"});
+    const std::string listing = script::disassemble(c);
+    CHECK(listing.find("SOURCE_FILE") != std::string::npos && listing.find("VARIABLE_EVAL") != std::string::npos &&
+          listing.find("ATTRIBUTE_EVAL") != std::string::npos);
 }
 
 TEST(disc_scripts_read) {
@@ -99,7 +123,7 @@ TEST(disc_scripts_read) {
         for (const gt3r::Volume::Entry& e : disc->volume().entries()) {
             if (e.path.size() < 4 || e.path.compare(e.path.size() - 4, 4, ".adc") != 0) continue;
             const Bytes data = disc->volume().read(e);
-            if (script::Script::version_of(data) != 5) {
+            if (!script::Script::supported_version(script::Script::version_of(data))) {
                 ++other;
                 continue;
             }

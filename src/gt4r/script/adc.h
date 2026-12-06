@@ -11,13 +11,15 @@
 
 namespace gt4r::script {
 
-// The instructions of bytecode version 5, in the order the game's loader numbers them (it is
-// alphabetical): each is built by the class of that name in the program ("mArrayPush", ...).
+// The instructions of bytecode versions 5 and 7, in the order the game's loader numbers them
+// (version 5's 37 in alphabetical order, then version 7's AttributeEval, VariableEval and
+// SourceFile): each is built by the class of that name in the program ("mArrayPush", ...).
 enum class Op : u8 {
     ArrayPush, Assign, AttributeDefine, AttributePush, BinaryAssignOperator, BinaryOperator, Call, ClassDefine, Eval,
     FloatConst, FunctionDefine, Import, IntConst, Jump, JumpNotZero, JumpZero, ListAssign, LocalDefine, LogicalAnd,
     LogicalOr, MethodDefine, ModuleDefine, NilConst, Nop, Pop, Print, Require, SetState, StaticDefine, StringConst,
     StringPush, Throw, TryCatch, UnaryAssignOperator, UnaryOperator, Undef, VariablePush,
+    AttributeEval, VariableEval, SourceFile,
     Count
 };
 const char* op_name(Op op); // "ARRAY_PUSH"
@@ -50,7 +52,8 @@ struct Script {
     static bool is_script(ByteSpan d) { return d.size() >= 8 && gt3r::has_magic(d, "ADCH"); }
     // The bytecode version of a file (the three digits after the magic); 0 when it is not one.
     static int version_of(ByteSpan d);
-    // Throws FormatError; only version 5 is read (the game's own scripts; a few leftover files of
+    static bool supported_version(int v) { return v == 5 || v == 7; }
+    // Throws FormatError; versions 5 and 7 are read (the game's own scripts; a few leftover files of
     // versions 1 to 3 are on the disc).
     static Script parse(ByteSpan file);
 };

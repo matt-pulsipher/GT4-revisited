@@ -12,7 +12,8 @@ constexpr const char* kNames[] = {
     "CLASS_DEFINE", "EVAL", "FLOAT_CONST", "FUNCTION_DEFINE", "IMPORT", "INT_CONST", "JUMP", "JUMP_NOT_ZERO", "JUMP_ZERO",
     "LIST_ASSIGN", "LOCAL_DEFINE", "LOGICAL_AND", "LOGICAL_OR", "METHOD_DEFINE", "MODULE_DEFINE", "NIL_CONST", "NOP", "POP",
     "PRINT", "REQUIRE", "SET_STATE", "STATIC_DEFINE", "STRING_CONST", "STRING_PUSH", "THROW", "TRY_CATCH",
-    "UNARY_ASSIGN_OPERATOR", "UNARY_OPERATOR", "UNDEF", "VARIABLE_PUSH"};
+    "UNARY_ASSIGN_OPERATOR", "UNARY_OPERATOR", "UNDEF", "VARIABLE_PUSH",
+    "ATTRIBUTE_EVAL", "VARIABLE_EVAL", "SOURCE_FILE"};
 
 constexpr int kMaxDepth = 32;
 constexpr u32 kMaxNames = 64, kMaxInstructions = 1u << 20;
@@ -49,7 +50,7 @@ struct Reader {
 
 // A block: the source file's name, u32 parameters and their names, u32 variable slots, u32 stack
 // entries, u32 instructions, then each instruction: u32 line, u8 opcode, its operands.
-Code read_code(Reader& r, int depth) {
+Code read_code(Reader& r, int version, int depth) {
     if (depth > kMaxDepth) throw FormatError("ADCH: functions nested too deep");
     Code c;
     c.source = r.name();
@@ -58,11 +59,12 @@ Code read_code(Reader& r, int depth) {
     const u32 count = r.word();
     if (count > kMaxInstructions) throw FormatError("ADCH: bad instruction count");
     c.instructions.reserve(count);
+    const u8 limit = version <= 5 ? u8(Op::AttributeEval) : u8(Op::Count);
     for (u32 i = 0; i < count; ++i) {
         Instruction in;
         in.line = r.word();
         const u8 op = r.byte();
-        if (op >= u8(Op::Count)) throw FormatError("ADCH: unknown instruction");
+        if (op >= limit) throw FormatError("ADCH: unknown instruction");
         in.op = Op(op);
         switch (in.op) {
         case Op::Assign: case Op::Eval: case Op::NilConst: case Op::Nop: case Op::Pop: case Op::Require: case Op::Throw:
@@ -71,9 +73,22 @@ Code read_code(Reader& r, int depth) {
         case Op::ListAssign: case Op::LogicalAnd: case Op::LogicalOr: case Op::Print: case Op::StringPush: case Op::TryCatch:
             in.value = r.word();
             break;
-        case Op::AttributeDefine: case Op::AttributePush: case Op::BinaryAssignOperator: case Op::BinaryOperator:
+        case Op::AttributeDefine: case Op::BinaryAssignOperator: case Op::BinaryOperator:
         case Op::StaticDefine: case Op::StringConst: case Op::UnaryAssignOperator: case Op::UnaryOperator:
+        case Op::SourceFile:
             in.text = r.name();
+            break;
+        case Op::AttributePush:
+            if (version <= 5) {
+                in.text = r.name();
+            } else {
+                in.symbols = r.names();
+                if (in.symbols.empty()) throw FormatError("ADCH: empty attribute path");
+            }
+            break;
+        case Op::AttributeEval:
+            in.symbols = r.names();
+            if (in.symbols.empty()) throw FormatError("ADCH: empty attribute path");
             break;
         case Op::FloatConst: {
             const u32 bits = r.word();
@@ -82,7 +97,7 @@ Code read_code(Reader& r, int depth) {
         }
         case Op::FunctionDefine: case Op::MethodDefine:
             in.text = r.name();
-            in.body = std::make_shared<const Code>(read_code(r, depth + 1));
+            in.body = std::make_shared<const Code>(read_code(r, version, depth + 1));
             break;
         case Op::ClassDefine: // the class's name, then its base's path
             in.text = r.name();
@@ -102,7 +117,7 @@ Code read_code(Reader& r, int depth) {
         case Op::SetState:
             in.value = r.byte();
             break;
-        case Op::VariablePush: // a path and its local slot
+        case Op::VariablePush: case Op::VariableEval: // a path and its local slot
             in.symbols = r.names();
             in.value = r.word();
             break;
@@ -132,9 +147,9 @@ Script Script::parse(ByteSpan file) {
     Script s;
     s.version = version_of(file);
     if (!s.version) throw FormatError("not an ADCH script");
-    if (s.version != 5) throw FormatError("ADCH: bytecode version " + std::to_string(s.version) + " is not read");
+    if (!supported_version(s.version)) throw FormatError("ADCH: bytecode version " + std::to_string(s.version) + " is not read");
     Reader r{file, 8};
-    s.code = read_code(r, 0);
+    s.code = read_code(r, s.version, 0);
     if (r.o != file.size()) throw FormatError("ADCH: data after the code");
     return s;
 }
@@ -156,7 +171,7 @@ std::string disassemble(const Code& code, int indent) {
             std::snprintf(b, sizeof b, " %g", double(in.number));
             out += b;
             break;
-        case Op::StringConst:
+        case Op::StringConst: case Op::SourceFile:
             out += " \"" + in.text + "\"";
             break;
         case Op::Assign: case Op::Eval: case Op::NilConst: case Op::Nop: case Op::Pop: case Op::Require: case Op::Throw:
@@ -164,7 +179,7 @@ std::string disassemble(const Code& code, int indent) {
         default:
             for (const std::string& s : in.symbols) out += " " + s;
             if (!in.text.empty()) out += (in.symbols.empty() ? " " : " : ") + in.text;
-            if ((in.symbols.empty() && in.text.empty()) || in.op == Op::VariablePush || in.op == Op::LocalDefine) {
+            if ((in.symbols.empty() && in.text.empty()) || in.op == Op::VariablePush || in.op == Op::VariableEval || in.op == Op::LocalDefine) {
                 std::snprintf(b, sizeof b, " %u", in.value);
                 out += b;
             }

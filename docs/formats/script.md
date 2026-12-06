@@ -74,9 +74,17 @@ program (`mArrayPush` ... `mVariablePush`, read from the loader's dispatch).
 | 33, 34 | `UNARY_ASSIGN_OPERATOR`, `UNARY_OPERATOR` | name: the operator |
 | 35 | `UNDEF` | path |
 | 36 | `VARIABLE_PUSH` | path, u32 variable slot |
+| 37 | `ATTRIBUTE_EVAL` | path (version 7) |
+| 38 | `VARIABLE_EVAL` | path, u32 variable slot (version 7) |
+| 39 | `SOURCE_FILE` | name (version 7) |
 
-Checked on every version 5 script of the disc: each block reads exactly the number of
-instructions it gives, and a file ends where its top block does.
+Version 7 (`"ADCH007\0"`, Online Public Beta) adds opcodes 37–39 and changes `ATTRIBUTE_PUSH`
+from a single name to a path. `VARIABLE_EVAL` and `ATTRIBUTE_EVAL` combine pushing a reference
+with `EVAL` (recording the evaluated reference so `x.value = ...` still writes through it);
+`SOURCE_FILE` records the source file name for diagnostics and has no runtime effect.
+
+Checked on every version 5 and version 7 script of the discs: each block reads exactly the
+number of instructions it gives, and a file ends where its top block does.
 
 No script on the discs has `LOCAL_DEFINE`, `THROW`, `TRY_CATCH` or `UNDEF`.
 
@@ -100,14 +108,14 @@ declares, and the interpreter runs the scripts themselves.
 | `ATTRIBUTE_PUSH` | Pops an object, pushes a reference to its member of that name. `value` of a number, a string or nil that `EVAL` just read from a variable is the variable itself: `count.value = 3` assigns `count` (numbers are objects in the program) |
 | `EVAL` | Replaces a reference on top of the stack with its value. A variable that holds a pointer (below) gives the pointer |
 | `ASSIGN` | Pops a value and a reference, stores, pushes the value |
-| `LIST_ASSIGN n` | `[a, b] = list`: pops the list and n references, stores an element in each, pushes the list |
+| `LIST_ASSIGN n` | `[a, b] = list`: pops the value and n references, stores an element in each (a non-array scalar goes to the first reference and nil to the rest), pushes the value |
 | `POP` | Pops a value into the result register |
 | `CALL n` | Pops n arguments and the callee, pushes the call's result. Calling a class makes an object (its attributes nil), runs its `__init__` method and gives the object. A call of the program's that waits (below) holds the script there |
 | `INT_CONST`, `FLOAT_CONST`, `STRING_CONST`, `NIL_CONST` | Push the constant |
 | `ARRAY_PUSH n` | Pops n values, pushes an array of them |
 | `STRING_PUSH n` | Pops n values, pushes them joined as text |
 | `PRINT n` | Pops n values and writes them; pushes nil |
-| `BINARY_OPERATOR` | Pops two values, pushes the result: the left value's operator on the right one (below). `[]` gives a reference: an array's element (assigning past the end grows the array), or an object's or module's member by name (`page["open"]`; nil for a widget that has nothing of that name) |
+| `BINARY_OPERATOR` | Pops two values, pushes the result: the left value's operator on the right one (below). `[]` gives a reference: an array's element (coercing numeric strings and floats to an integer index; assigning past the end grows the array), or an object's or module's member by name (`page["open"]`; nil on a miss for widgets and plain script modules) |
 | `UNARY_OPERATOR` | `!`, `-@`, `+@`, `~` on the top value |
 | `BINARY_ASSIGN_OPERATOR` | `a += b`: pops the value and the reference, stores, pushes the result |
 | `UNARY_ASSIGN_OPERATOR` | `@++`, `@--` push the value before; `++@`, `--@` the value after |
