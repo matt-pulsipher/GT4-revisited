@@ -264,6 +264,46 @@ TEST(sound_race_course_ambience) {
     CHECK(near(c.reverb_target(), 0.125, 1e-6) && near(c.channel(audio::CourseSound::Sea).left, c.channel(audio::CourseSound::Sea).right, 1e-6));
 }
 
+// Synthetic Online Public Beta race sound tables: 24-channel view gains with only 2 trailing spare
+// 100s after the 16-byte afterfire table, and the 62-byte padded params block after 10 tire curves.
+TEST(sound_race_tables_online_beta_synthetic) {
+    Bytes buf(0x1000, 0);
+    // Afterfire table at 0x100 (8 rising pairs) immediately followed by 5x24 s16 view gains at 0x110.
+    const size_t af = 0x100, gains = af + 16;
+    for (size_t i = 0; i < 8; ++i) buf[af + 2 * i] = u8(10 + i * 5), buf[af + 2 * i + 1] = u8(40 + i * 5);
+    auto put16 = [&](size_t at, s16 v) { buf[at] = u8(v & 0xFF), buf[at + 1] = u8((v >> 8) & 0xFF); };
+    for (int v = 0; v < audio::RaceSoundTables::kViews; ++v) {
+        const size_t row = gains + size_t(v) * 48;
+        put16(row + 0, v == 0 ? 650 : 300);  // engine
+        put16(row + 2, v == 0 ? 700 : 650);  // exhaust
+        put16(row + 14, v == 0 ? 100 : 0);   // in-car rush (0 for non-InCarTarget)
+        put16(row + 42, 50);                 // channel 21 populated (Online Beta)
+        put16(row + 44, 100);                // trailing spare col 22
+        put16(row + 46, 100);                // trailing spare col 23
+    }
+    // 10 tire curve records (0x28 bytes each) starting at 0x400, followed by the 62-byte params block.
+    const size_t curves = 0x400;
+    for (size_t i = 0; i < 10; ++i) {
+        buf[curves + i * 0x28 + 0] = 0;
+        buf[curves + i * 0x28 + 1] = 4;
+        buf[curves + i * 0x28 + 2] = 4;
+        buf[curves + i * 0x28 + 3] = 4;
+    }
+    const size_t p = curves + 10 * 0x28;
+    buf[p + 0x00] = 5, buf[p + 0x01] = 15, buf[p + 0x02] = 40, buf[p + 0x03] = 30, buf[p + 0x04] = 5;
+    buf[p + 0x08 + 3] = 1, buf[p + 0x08 + 4] = 20;                                                     // roar speed lo < hi
+    buf[p + 0x10 + 0] = 10, buf[p + 0x10 + 1] = 50, buf[p + 0x10 + 2] = 2, buf[p + 0x10 + 3] = 25;     // wind
+    buf[p + 0x10 + 4] = 5, buf[p + 0x10 + 5] = 40, buf[p + 0x10 + 6] = 10;
+    buf[p + 0x18 + 2] = 2, buf[p + 0x18 + 3] = 25, buf[p + 0x18 + 4] = 50, buf[p + 0x18 + 5] = 120;    // incar
+    buf[p + 0x30 + 0] = 10, buf[p + 0x30 + 1] = 10, buf[p + 0x30 + 2] = 20, buf[p + 0x30 + 3] = 25;    // levels/turbine/blowoff
+    const audio::RaceSoundTables t = audio::RaceSoundTables::find(buf);
+    CHECK(t.found_gains && t.found_afterfire && t.found_params);
+    CHECK(near(t.view_gain(audio::SoundView::InCarTarget, audio::SoundChannel::Engine), 6.5, 1e-4));
+    CHECK(near(t.view_gain(audio::SoundView::ChaseTarget, audio::SoundChannel::Exhaust), 6.5, 1e-4));
+    CHECK(near(t.params.engine_level, 0.1, 1e-6) && near(t.params.exhaust_level, 0.1, 1e-6));
+    CHECK(near(t.params.turbine_level, 0.2, 1e-6) && near(t.params.blowoff_scale, 2.5, 1e-6));
+}
+
 // The program's tables, found in each disc's program.
 TEST(sound_race_tables_on_disc) {
     if (test::discs().empty()) SKIP("no disc");

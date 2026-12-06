@@ -69,7 +69,7 @@ MusicRecordings music_recordings(gt3r::AudioEngine& audio, gt3r::Vfs& vfs, std::
     r.find = [&vfs, region](const std::string& piece) -> std::string {
         if (vfs.mods().empty()) return {};
         const std::string want = gt3r::to_lower(piece);
-        for (const std::string dir : {"music/" + region + "/", std::string("music/")}) {
+        for (const std::string& dir : {"music/" + region + "/", std::string("music/"), "sound_gt/spu/" + region + "/"}) {
             for (const std::string& f : vfs.list_dir(dir)) {
                 if (f.empty() || f.back() == '/' || gt3r::music_file_type(f) == gt3r::MusicFileType::None) continue;
                 if (gt3r::to_lower(f.substr(0, f.rfind('.'))) != want) continue;

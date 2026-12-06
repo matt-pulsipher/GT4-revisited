@@ -27,11 +27,12 @@ std::string lower(std::string s) {
 } // namespace
 
 std::string sound_region(gt3r::Vfs& vfs) {
-    for (const char* r : kRegions)
-        for (const char* file : {"mid.inf", "bgmmid.inf"}) {
-            const auto d = vfs.read(std::string("music/") + r + "/" + file);
-            if (d && d->size() >= 0x14) return r;
-        }
+    for (const char* root : {"music/", "sound_gt/spu/"})
+        for (const char* r : kRegions)
+            for (const char* file : {"mid.inf", "bgmmid.inf"}) {
+                const auto d = vfs.read(std::string(root) + r + "/" + file);
+                if (d && d->size() >= 0x14) return r;
+            }
     return {};
 }
 
@@ -47,6 +48,7 @@ const sound::EffectIndex& SoundLibrary::effects() {
         effects_.emplace();
         try {
             if (const auto d = read("sound/gt4se.inf")) effects_ = sound::EffectIndex::parse(*d);
+            else if (const auto d2 = read("sound_gt/sound/se.inf")) effects_ = sound::EffectIndex::parse(*d2);
         } catch (const std::exception& e) {
             LOG_WARN("sound/gt4se.inf: %s", e.what());
         }
@@ -62,6 +64,7 @@ std::shared_ptr<const sound::InstBank> SoundLibrary::effect_bank(int bank) {
         bank_tried_[i] = true;
         std::string path = sound::effect_bank_file(u8(bank));
         if (bank == 4 && !shutter_.empty()) path = "sound/gt4shutter" + shutter_ + ".ins";
+        if (!vfs_.exists(path) && vfs_.exists("sound_gt/" + path)) path = "sound_gt/" + path;
         // Prologue's fourth bank is the pod's effects.
         if (bank == 3 && !vfs_.exists(path)) path = "sound/gt4pod.ins";
         try {
@@ -88,6 +91,7 @@ const sound::VolumeTable& SoundLibrary::levels() {
         levels_.emplace();
         try {
             if (const auto d = read("sound/sdvol.dat")) levels_ = sound::VolumeTable::parse(*d);
+            else if (const auto d2 = read("sound_gt/sound/sdvol.dat")) levels_ = sound::VolumeTable::parse(*d2);
         } catch (const std::exception& e) {
             LOG_WARN("sound/sdvol.dat: %s", e.what());
         }
@@ -98,7 +102,9 @@ const sound::VolumeTable& SoundLibrary::levels() {
 void SoundLibrary::load_music_index() {
     if (music_tried_) return;
     music_tried_ = true;
-    const std::string dir = "music/" + region_ + "/";
+    std::string dir = "music/" + region_ + "/";
+    if (!vfs_.exists(dir + "mid.inf") && !vfs_.exists(dir + "bgmmid.inf") && vfs_.exists("sound_gt/spu/" + region_ + "/mid.inf"))
+        dir = "sound_gt/spu/" + region_ + "/";
     try {
         if (const auto d = read(dir + "mid.inf"); d && d->size() >= 0x14) {
             // A group per bank: the group's name is its bank's file name.
@@ -174,7 +180,9 @@ const sound::MusicIndex& SoundLibrary::streams() {
     std::lock_guard lock(mutex_);
     if (!streams_) {
         streams_.emplace();
-        const std::string dir = "bgm/" + region_ + "/";
+        std::string dir = "bgm/" + region_ + "/";
+        if (!vfs_.exists(dir + "ads.inf") && !vfs_.exists(dir + "bgmads.inf") && vfs_.exists("sound_gt/ads/" + region_ + "/ads.inf"))
+            dir = "sound_gt/ads/" + region_ + "/";
         try {
             auto d = read(dir + "ads.inf");
             if (!d || d->size() < 0x14) d = read(dir + "bgmads.inf");
@@ -191,7 +199,9 @@ std::string SoundLibrary::stream_file(int group, int number, bool intro) {
     if (group < 0 || size_t(group) >= index.groups.size()) return {};
     const auto& g = index.groups[size_t(group)];
     if (g.empty() || number < 0) return {};
-    return "bgm/" + region_ + "/" + (intro ? "i_" : "") + g[size_t(number) % g.size()].file;
+    const std::string file = (intro ? "i_" : "") + g[size_t(number) % g.size()].file;
+    const std::string retail = "bgm/" + region_ + "/" + file;
+    return vfs_.exists(retail) || !vfs_.exists("sound_gt/ads/" + region_ + "/" + file) ? retail : "sound_gt/ads/" + region_ + "/" + file;
 }
 
 std::string SoundLibrary::narration_file(const std::string& code) { return "narration/" + region_ + "/" + code + ".ads"; }

@@ -55,7 +55,11 @@ names `SDDRV::SqSequencer` and `SDDRV::SeSequencer`); [F] from the files; 🔎 i
 | `bgm/`, `narration/` `*.ads` | `SShd` | | | streams: the shared engine's |
 
 `<region>` is `us` on the US disc, `jp` on Prologue. Everything in the table reads on both
-discs (`sound_files_on_disc`, `sound_indexes_on_disc`).
+discs (`sound_files_on_disc`, `sound_indexes_on_disc`). On Online Public Beta discs, engine and
+exhaust banks live under `carsound/` (`carsound/engine/`, `carsound/normal0..3/`,
+`carsound/turbo0..3/`, `carsound/exh0..3/`), while effect banks, indexes, and streams live under
+`sound_gt/` (`sound_gt/sound/se.inf`, `sound_gt/sound/sdvol.dat`, `sound_gt/sound/roadnoiz.es`,
+`sound_gt/sound/*.ins`, `sound_gt/spu/<region>/`, and `sound_gt/ads/<region>/`).
 
 ## `ENGN` engine sounds
 
@@ -494,7 +498,8 @@ sides' crossfaded levels).
   (the engine ahead of the camera, the cabin's rush and nitrous) (`ViewPose::heard_in_car`).
 - **The gains** of a view: s16 hundredths, 5 rows of 24 at 0x622330 (US 1.01; loaded by
   0x3F3AB8 to 0x845A10; columns 16..23 hold 100 in every row, which is how `race_tables.cpp`
-  finds the table). Columns: 0 engine, 1 exhaust, 2 turbine (the spool), 3 b_off,
+  finds the table; Online Public Beta populates columns 17..21, leaving two trailing 100s in
+  columns 22..23 immediately after the 16-byte afterfire table). Columns: 0 engine, 1 exhaust, 2 turbine (the spool), 3 b_off,
   4 turbine2 (the gearbox's whine), 5 clash, 6 the three rumble strips, 7 in_car, 8 wind,
   9 on_road, 10 rain, 11 on_skill, 12 read and not used, 13 off_skill, 14 off_roadnoiz /
   pebble / sand, 15 on_bound. US 1.01 (engine / exhaust): in-car own 6.5 / 7.0, in-car others
@@ -583,7 +588,9 @@ sides' crossfaded levels).
   The wind's drag is P +0x1064 and so is the cabin's: the body's drag coefficient alone (the spec's byte +0x42 / 100), not
   the force's +0x1068; the wind's slipstream is F +0x59C (this step's sum), the cabin's F +0x5A0 (its filtered value).
 - **The block of numbers** (42 bytes after twelve 0x28-byte curve records at 0x6224B0; the
-  block at 0x622690; made into floats by 0x34F6A0): wind gain = p[0xE] / 10 ×
+  block at 0x622690; made into floats by 0x34F6A0; Online Public Beta pads this block to 62 bytes
+  after ten curve records, placing roar at +0x08, wind at +0x10, in_car at +0x18, a second
+  wind/in_car pair at +0x20, and levels/contacts at +0x30): wind gain = p[0xE] / 10 ×
   (p[0xF] / 1000)² × the car's drag coefficient × speed² × (1 - slipstream), at most p[0x14] / 10, its revs
   p[0x12]..p[0x13] × 100 over p[0x10]..p[0x11] × 10 km/h; the cabin's rush (in_car) likewise from
   p[0x16..0x1B] (pitch / 100, at most / 10); the road's roar p[6..0xD]; the whine p[0..4]

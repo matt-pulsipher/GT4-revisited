@@ -276,7 +276,12 @@ bool CarSound::load(int sound_id, int variant) {
     char name[16];
     std::snprintf(name, sizeof name, "%05d", sound_id);
     files_.engine = std::string("sound/engine/") + name;
+    if (!vfs_.exists(files_.engine)) files_.engine = std::string("carsound/engine/") + name;
     files_.exhaust = "sound/" + files_.variant + "/" + name;
+    if (!vfs_.exists(files_.exhaust)) {
+        const std::string exh = "carsound/exh" + std::to_string(files_.muffler) + "/" + name;
+        files_.exhaust = vfs_.exists(exh) ? exh : "carsound/" + files_.variant + "/" + name;
+    }
     const auto bank = [&](const std::string& path) -> std::shared_ptr<const gt3r::sound::EngineBank> {
         if (banks_)
             if (const auto it = banks_->find(path); it != banks_->end()) return it->second;
@@ -294,7 +299,8 @@ bool CarSound::load(int sound_id, int variant) {
     engine_level_ = exhaust_level_ = 0;
     if (!wind_tried_) {
         wind_tried_ = true;
-        if (const auto w = bank(kWindBank)) wind_.set_bank(w);
+        const std::string wind_path = vfs_.exists(kWindBank) ? std::string(kWindBank) : std::string("sound_gt/sound/roadnoiz.es");
+        if (const auto w = bank(wind_path)) wind_.set_bank(w);
     }
     return loaded();
 }
