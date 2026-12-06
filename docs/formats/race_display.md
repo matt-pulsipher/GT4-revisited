@@ -49,7 +49,11 @@ builds the table's address), each table by v1.01's code first, then Japan's own 
 | 0x6A3C88, 0x6A3C50 | the speedometer's faces, km/h and mph | 0x69A140, 0x69A108 | 0x6A3BE8, 0x6A3BB0 |
 
 Korea's tables hold v1.01's values; its picture pack is `race_display/gt4/KR/` and its only race text table
-`rtext/raceKR.rt2`.
+`rtext/raceKR.rt2`. Online Public Beta (`SCUS_974.36`) keeps the same row layout and speedometer code
+signatures, uses its own `ProgramCode` hashes for the seven remaining tables (`0x6EC818`–`0x6F1B80`),
+stores the `"rev_"` prefix directly in rev-counter face strings (`"rev_8000"`),
+and shifts display-object member offsets by `-0x40` relative to v1.01 (inferred at load time from
+row 0 of the common elements table, `0x1399 - first`).
 
 The pack's folder is the program's language (Japan's 0x61BEC8, read by 0x394FE8; v1.01's 0x624978). Japan's program sets it
 from the console's language at boot (0x42ECA0) and from a loaded game's Option +0x0C (0x42ED68), and its Option reset

@@ -49,16 +49,16 @@ struct DisplaySite {
 };
 struct DisplaySites {
     u32 table;
-    std::array<DisplaySite, 2> sites;
+    std::array<DisplaySite, 3> sites;
 };
 constexpr DisplaySites kDisplaySites[] = {
-    {kTableCommon, {{{0xe4c793807dca7e45ull, 16, 4}}}},
-    {kTableTimes, {{{0x0c937fa06f521b13ull, 16, 4}, {0xccce15b73da8c807ull, 16, 4}}}},
-    {kTableTotal, {{{0x6eb5c3540ad05ce9ull, 16, 4}, {0x68e22814a80cb2e1ull, 16, 4}}}},
-    {kTableMode1, {{{0x2833b3b8d9699c9eull, 16, 4}}}},
-    {kTableStacked, {{{0x1467f5586982d070ull, 16, 12}}}},
-    {kTableSide, {{{0x1b1e1bae060ae0ccull, 16, 4}, {0xa8b6f2e24e383b44ull, 16, 4}}}},
-    {kRevFaces, {{{0x63dacf90318fdc29ull, 16, 4}}}},
+    {kTableCommon, {{{0xe4c793807dca7e45ull, 16, 4}, {0x93cb1225d4f5c3c5ull, 16, 4}}}},
+    {kTableTimes, {{{0x0c937fa06f521b13ull, 16, 4}, {0xccce15b73da8c807ull, 16, 4}, {0xc38bb27fd121ea53ull, 16, 4}}}},
+    {kTableTotal, {{{0x6eb5c3540ad05ce9ull, 16, 4}, {0x68e22814a80cb2e1ull, 16, 4}, {0x6519674267b5bc69ull, 16, 4}}}},
+    {kTableMode1, {{{0x2833b3b8d9699c9eull, 16, 4}, {0x55ed6a8d514a2e0eull, 16, 4}}}},
+    {kTableStacked, {{{0x1467f5586982d070ull, 16, 12}, {0x35cabd1006b46167ull, 16, 4}}}},
+    {kTableSide, {{{0x1b1e1bae060ae0ccull, 16, 4}, {0xa8b6f2e24e383b44ull, 16, 4}, {0x58cfe6494841147eull, 16, 4}}}},
+    {kRevFaces, {{{0x63dacf90318fdc29ull, 16, 4}, {0x06a70bcdc6bc0da0ull, 16, 4}}}},
     {kSpeedFacesKmh, {{{0x82a6f4f6d949296eull, 16, 4}}}},
     {kSpeedFacesMph, {{{0x9949648d5737e39cull, 16, 4}}}},
 };
@@ -94,8 +94,17 @@ u32 table_at(ByteSpan program, u32 load_address, u32 address) {
 
 // Reads a table's rows (ending at a zero first word); false when what is there is not a table.
 bool read_table(ByteSpan program, u32 load_address, u32 address, std::vector<DisplayPlace>& out) {
-    // (Japan's display object has its members 4 bytes before v1.01's: its rows name them so, 0x1395 for v1.01's 0x1399)
-    const u32 member_shift = sim::release_of(program, load_address) == sim::Release::Japan ? 4 : 0;
+    // Each release's display object can place its elements at a constant offset from v1.01's
+    // (Japan: -4, Online Public Beta: -0x40); row 0 of kTableCommon is always kPosition (0x1399 in v1.01).
+    u32 member_shift = sim::release_of(program, load_address) == sim::Release::Japan ? 4 : 0;
+    if (member_shift == 0) {
+        const u32 common = table_at(program, load_address, kTableCommon);
+        if (common >= load_address && common - load_address + 4 <= program.size()) {
+            const u32 first = rd32(program, common - load_address);
+            if (first > 0 && first < element::kPosition + 1 && (element::kPosition + 1 - first) <= 0x100)
+                member_shift = element::kPosition + 1 - first;
+        }
+    }
     address = table_at(program, load_address, address);
     if (address < load_address) return false;
     size_t at = address - load_address;
@@ -327,12 +336,13 @@ std::vector<DialFace> read_faces(ByteSpan program, u32 load_address, u32 address
         f.limit = last ? 1e30f : f32_at(program, at);
         f.max = f32_at(program, at + 4);
         f.min = with_min ? f32_at(program, at + 8) : 0.0f;
-        // A speedometer's row names its picture ("speed_240km"); a rev counter's the number in
-        // its picture's name ("8000": rev_8000).
+        // A speedometer's row names its picture ("speed_240km"); a rev counter's names either the
+        // number in its picture ("8000" -> "rev_8000") or the full name ("rev_8000" in Online Public Beta).
         f.picture = name_at(program, load_address, rd32(program, at + row - 4));
         if (f.picture.empty() || !(f.max > f.min) || f.max > 1e6f) return {};
-        if (with_min) f.picture = prefix + f.picture;
-        else if (f.picture.rfind(prefix, 0) != 0) return {};
+        if (with_min) {
+            if (f.picture.rfind(prefix, 0) != 0) f.picture = prefix + f.picture;
+        } else if (f.picture.rfind(prefix, 0) != 0) return {};
         out.push_back(std::move(f));
         if (last) return out;
     }

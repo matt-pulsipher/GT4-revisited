@@ -206,7 +206,7 @@ TEST(rail_simulation_disc) {
 
 // --- The race display's numbers ---
 
-#include "disc/core_image.h"
+#include "gt4r/disc/program_image.h"
 #include "gt4r/race/race_display.h"
 
 TEST(race_display_blinkers) {
@@ -291,8 +291,8 @@ TEST(race_display_disc) {
     if (test::discs().empty()) SKIP("set GT4R_DISC");
     size_t ran = 0;
     for (const auto& disc : test::discs()) {
-        if (disc->info().serial.rfind("SCUS_973.28", 0) != 0) continue;
-        const gt3r::CoreImage core = gt3r::CoreImage::decode(disc->read_program());
+        if (disc->info().serial.rfind("SCUS_973.28", 0) != 0 && disc->info().serial.rfind("SCUS_974.36", 0) != 0) continue;
+        const gt3r::CoreImage core = decode_program(disc->read_program());
         const race::DisplayLayout layout = race::read_single_race_layout(core.program, core.load_address);
         CHECK(layout.valid());
         const race::DisplayPlace* rank = layout.find(race::element::kPosition);
