@@ -62,6 +62,58 @@ TEST(mdls_skin_packed_block) {
     CHECK(throws([&] { mdls::read_skin_block(b, 0, true); }));
 }
 
+// The VIF-stream skin block (kShapeSkinVif): scale, count, dest, DMA END QWC, and VIF UNPACK
+// chunks for positions (V3-16), normals (V3-8), 5-bit weights (V4-5), and bone matrix offsets.
+TEST(mdls_skin_vif_block) {
+    Bytes b;
+    putf(b, 0.001f); // +0x00 scale
+    b.push_back(2), b.push_back(0x80), b.push_back(0), b.push_back(0); // +0x04 n=2, dest=0x80
+    for (int i = 0; i < 8; ++i) b.push_back(0); // +0x08..0x0F padding
+    const size_t dma_at = b.size();
+    for (int i = 0; i < 8; ++i) b.push_back(0); // +0x10..0x17 DMA END tag (filled below)
+    auto vif_word = [&](u32 w) {
+        b.push_back(u8(w)), b.push_back(u8(w >> 8)), b.push_back(u8(w >> 16)), b.push_back(u8(w >> 24));
+    };
+    auto pad4 = [&] {
+        while (b.size() & 3) b.push_back(0);
+    };
+    // 0x80: V3-16 (format 0x69), 2 verts
+    vif_word((0x69u << 24) | (2u << 16) | 0x80u);
+    put16(b, 1000), put16(b, u32(-500 & 0xFFFF)), put16(b, 2000);
+    put16(b, 0), put16(b, 3000), put16(b, 0);
+    pad4();
+    // 0x81: V3-8 (format 0x6A), 2 verts
+    vif_word((0x6Au << 24) | (2u << 16) | 0x81u);
+    b.push_back(0), b.push_back(127), b.push_back(0);
+    b.push_back(127), b.push_back(0), b.push_back(0);
+    pad4();
+    // 0x82: V4-5 (format 0x6F), 2 verts: vert 0 weights (12, 4, 0, 0), vert 1 weights (16, 0, 0, 0)
+    vif_word((0x6Fu << 24) | (2u << 16) | 0x82u);
+    put16(b, 12u | (4u << 5));
+    put16(b, 16u);
+    pad4();
+    // 0x83: V3-8 unsigned (format 0x6A | USN 0x4000), bone matrix offsets (bone * 4), 0xFF unused
+    vif_word((0x6Au << 24) | (2u << 16) | 0x4083u);
+    b.push_back(20), b.push_back(28), b.push_back(0xFF); // bones 5, 7, unused
+    b.push_back(36), b.push_back(0xFF), b.push_back(0xFF); // bone 9, unused, unused
+    pad4();
+    // Pad to 16-byte DMA boundary past the 0x20-byte header+tag.
+    while (b.size() < 0x20 || ((b.size() - 0x20) & 15)) b.push_back(0);
+    const u32 qwc = u32((b.size() - 0x20) / 16);
+    b[dma_at + 0] = u8(qwc), b[dma_at + 1] = u8(qwc >> 8), b[dma_at + 3] = 0x70; // DMA END
+
+    const mdls::SkinBlock s = mdls::read_skin_block(b, 0, mdls::kShapeSkinVif);
+    CHECK(s.dest == 0x80 && s.vertices.size() == 2 && s.end == b.size());
+    CHECK(std::fabs(s.vertices[0].pos[0] - 1.0f) < 1e-5f && std::fabs(s.vertices[0].pos[1] + 0.5f) < 1e-5f &&
+          std::fabs(s.vertices[0].pos[2] - 2.0f) < 1e-5f);
+    CHECK(std::fabs(s.vertices[0].normal[1] - 1.0f) < 1e-5f && std::fabs(s.vertices[1].normal[0] - 1.0f) < 1e-5f);
+    CHECK(s.vertices[0].bones[0] == 5 && s.vertices[0].bones[1] == 7 && s.vertices[0].bones[2] == 0);
+    CHECK(std::fabs(s.vertices[0].weights[0] - 0.75f) < 1e-5f && std::fabs(s.vertices[0].weights[1] - 0.25f) < 1e-5f);
+    CHECK(s.vertices[1].bones[0] == 9 && std::fabs(s.vertices[1].weights[0] - 1.0f) < 1e-5f);
+    b.resize(b.size() - 8);
+    CHECK(throws([&] { mdls::read_skin_block(b, 0, mdls::kShapeSkinVif); }));
+}
+
 // A motion's clock: time 0 until played, 1/60 s a picture, held past the end without a loop,
 // back by length - loop start with one.
 TEST(menu_model_motion_clock) {

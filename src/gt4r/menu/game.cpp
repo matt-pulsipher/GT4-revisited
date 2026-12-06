@@ -53,7 +53,7 @@ const Default kDefaults[] = {
     {"LAN_monitor_num", 0}, {"LAN_monitor_position_x", 1}, {"LAN_monitor_position_y", 1}, {"LAN_delay_buffer_size", 2}, {"LAN_host", 0},
     {"LAN_heavy", 0}, {"LAN_player_num", 1}, {"LAN_auto_connect", 0}, {"LAN_auto_machine_num", 1}, {"LAN_auto_machine_idx", 0},
     {"event_name", std::string()}, {"arcade_time_limit", 0}, {"default_language", std::string("US")}, {"unit_velocity", std::string("KMPH")}, {"unit_power", std::string("PS")},
-    {"unit_torque", std::string("KGFM")},
+    {"unit_torque", std::string("KGFM")}, {"entrance_addr", std::string()},
 };
 
 } // namespace

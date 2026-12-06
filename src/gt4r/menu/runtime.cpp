@@ -214,7 +214,7 @@ void Runtime::install_natives() {
         // The manager the widget classes are registered with (script/MenuClassDefine).
         into.define("MManager", Vm::native("MManager", [r](Vm&, const Value&, Args) {
             auto m = std::make_shared<Object>("MManager");
-            for (const char* nothing : {"registerClass", "registerPrototype", "registerPrototypes", "finishProject"})
+            for (const char* nothing : {"registerClass", "registerPrototype", "registerPrototypes", "registerPrimitives", "finishProject"})
                 m->method(nothing, [](Vm&, const Value&, Args) { return Value{}; });
             for (const char* none : {"loadPrototype", "loadWidget", "getPrototype"}) m->method(none, [](Vm&, const Value&, Args) { return Value{}; });
             m->method("getUpdateContext", [r](Vm&, const Value&, Args) { return r->update_context(); });
@@ -222,12 +222,14 @@ void Runtime::install_natives() {
         }));
         // The widget classes themselves, registered by name (Prologue's MenuClassDefine names the grid box MBox, the later
         // programs' MMBox).
-        for (const char* cls : {"MBlurFace", "MBox", "MButton", "MCarFace", "MColorChipFace", "MColorFace", "MColorWindow", "MComposite", "MEyetoyFace", "MFBox",
-                                "MFlashFace", "MFrameImageFace", "MGraphFace", "MHBox", "MImageFace", "MInputNumberFace", "MInputTextFace", "MListBox",
-                                "MLoggerFace", "MMBox", "MModelFace", "MOptionMenu", "MPhotoMapWindow", "MPhotoRenderFace", "MPhotoViewFace",
-                                "MProgressFace", "MProject", "MRaceCourseMapFace", "MRootWindow", "MScaleBar", "MSceneViewFace", "MScrollArrow",
-                                "MScrollBase", "MScrollBox", "MScrollPinch", "MScrollWindow", "MScrollable", "MSelectBar", "MSelectBox",
-                                "MSlideShowFace", "MSliderBar", "MTextBoxFace", "MTextFace", "MToolTipFace", "MVBox", "MVirtualFace", "MWidget"}) {
+        for (const char* cls : {"MBlurFace", "MBox", "MButton", "MCarFace", "MColorChipFace", "MColorFace", "MColorInterpolator", "MColorWindow",
+                                "MComponent", "MComposite", "MCompositeActor", "MEyetoyFace", "MFaceColorInterpolator", "MFBox", "MFlashFace",
+                                "MFrameImageFace", "MGraphFace", "MHBox", "MImageFace", "MInputNumberFace", "MInputTextFace", "MListBox",
+                                "MLoggerFace", "MMBox", "MModelFace", "MModelViewFace", "MOptionMenu", "MPhotoMapWindow", "MPhotoRenderFace",
+                                "MPhotoViewFace", "MProgressFace", "MProject", "MRaceCourseMapFace", "MRootWindow", "MSBox", "MScalarInterpolator",
+                                "MScaleBar", "MSceneViewFace", "MScrollArrow", "MScrollBase", "MScrollBox", "MScrollPinch", "MScrollWindow",
+                                "MScrollable", "MSelectBar", "MSelectBox", "MSlideShowFace", "MSliderBar", "MTextBoxFace", "MTextFace",
+                                "MToolTipFace", "MVBox", "MVectorInterpolator", "MVirtualFace", "MWidget"}) {
             auto m = std::make_shared<script::Module>();
             m->name = cls, m->is_class = true;
             into.define(cls, Value::of(Kind::Module, m));
@@ -401,6 +403,21 @@ void Runtime::install_natives() {
     };
     render->method("loadGpb", load_gpb), render->method("unloadGpb", unload_gpb);
     update->method("loadGpb", load_gpb), update->method("unloadGpb", unload_gpb);
+    // loadFile(path): reads a text file from the disc volume (used by Online Public Beta scripts
+    // such as car descriptions under textdata/raw/CarDescriptions/).
+    auto load_file = [this](Vm&, const Value&, Args a) {
+        std::string path = arg_text(a, 0);
+        while (!path.empty() && path[0] == '/') path.erase(0, 1);
+        const std::optional<Bytes> file = path.empty() || !read_ ? std::nullopt : read_(path);
+        if (!file) return Value::string("");
+        std::string out;
+        out.reserve(file->size());
+        for (u8 c : *file)
+            if (c != '\r') out.push_back(char(c));
+        return Value::string(std::move(out));
+    };
+    render->method("loadFile", load_file);
+    update->method("loadFile", load_file);
     for (const char* nothing : {"captureScreen", "releaseScreen", "shotScreen", "openOSKeyboard", "closeOSKeyboard", "setMousePositionOnFocus"})
         render->method(nothing, [](Vm&, const Value&, Args) { return Value{}; });
     render->method("existGpbBinary", exists_fn);
@@ -561,6 +578,7 @@ void Runtime::start_project(const std::string& asked, const std::string& languag
     project_ = load_project_files(name, config_.language);
     project_name_ = name;
     root_widget_ = LiveWidget::build(project_->layout(), vm_->root(), this);
+    v2_packing_ = page_has_v2_props(*root_widget_) || (common_widget_ && page_has_v2_props(*common_widget_));
     note("project " + name + " (" + root_widget_->name + ")");
     vm_->instructions = 0, vm_->budget = kCallBudget;
     vm_->require("/projects/" + name + "/" + name);
@@ -953,7 +971,7 @@ void Runtime::step_frame_objects() {
     step_transition(transition, ready);
     for (const auto& page : pages_) {
         if (!held) step_widgets(*this, *page);
-        pack_page(*page);
+        pack_page(*page, v2_packing_);
     }
 }
 

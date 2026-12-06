@@ -35,8 +35,10 @@ bool class_attribute(const std::string& n) {
     static const char* const names[] = {
         // MWidget
         "x", "y", "w", "h", "sx", "sy", "visible", "can_focus", "can_default", "active", "insensitive", "scale", "rotate", "translate", "skew",
-        "opacity", "navigate_source", "navigate_target", "navigate_box", "tooltip_key", "tooltip", "packing", "pack_allocate_x", "pack_allocate_y",
-        "pack_reverse", "pack_expand_x", "pack_expand_y", "pack_fill_x", "pack_fill_y", "minimum_width", "minimum_height",
+        "opacity", "navigate_source", "navigate_target", "navigate_box", "tooltip_key", "tooltip", "packing", "packable", "pack_children",
+        "pack_allocate_x", "pack_allocate_y", "pack_allocate_w", "pack_allocate_h", "pack_type_x", "pack_type_y", "pack_side", "pack_pad",
+        "pack_pad_left", "pack_pad_right", "pack_pad_top", "pack_pad_bottom", "inner_pad_left", "inner_pad_right", "inner_pad_top",
+        "inner_pad_bottom", "pack_reverse", "pack_expand_x", "pack_expand_y", "pack_fill_x", "pack_fill_y", "minimum_width", "minimum_height",
         // MColorFace, MColorWindow
         "alpha",
         // MImageFace, MFlashFace
@@ -44,7 +46,7 @@ bool class_attribute(const std::string& n) {
         "flash_path", "repeat", "pause",
         // MTextFace, MToolTipFace
         "key", "value", "text", "color", "shadow_color", "align", "scale_x", "scale_y", "proportional", "aligned", "equalized", "multiline", "lock",
-        "action_type",
+        "action_type", "localized_text_page",
         // MOptionMenu, MScaleBar, MSliderBar, the select boxes, MListBox
         "index", "current_value", "repeat_start", "min", "max", "display_min", "display_max", "range", "step", "popup", "cancel", "is_popuped",
         "focus_index", "drag_index", "step_min", "step_max", "interpolate_ratio", "magnify_ratio", "focus_active", "alignment", "h_justify",

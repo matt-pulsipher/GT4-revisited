@@ -90,8 +90,9 @@ Property read_property(Lexer& lx, std::string name, int depth) {
             if (p.items.size() + p.widgets.size() > kMaxItems) throw FormatError("layout: too many items");
         }
         lx.next();
-        if (size_t(std::strtoul(n.text.c_str(), nullptr, 10)) != p.items.size() + p.widgets.size())
-            throw FormatError("layout: a list's count does not match its items");
+        // The bracketed number is a capacity hint; Online Public Beta and edited layouts can hold a
+        // different number of items inside the braces, and the game reads until `}`.
+        (void)n;
         return p;
     }
     const Token type = lx.next();

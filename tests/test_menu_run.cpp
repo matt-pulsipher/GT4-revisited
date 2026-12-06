@@ -314,11 +314,13 @@ TEST(menu_game_state) {
     CHECK(g.option_int("race_laps") == 2 && g.option_text("special_arcade_tuner").empty() && g.option_text("unit_velocity") == "MPH" && g.power_unit().name == std::string("HP"));
     g.options["race_laps"] = 5;
     g.options["netconf"] = std::string("a \"b\"");
+    g.options["entrance_addr"] = std::string("r=1;so=1");
     g.options["some_ratio"] = 0.25f;
     menu::GameState h;
     h.option_defaults("jp");
     h.options_from_text(g.options_text());
-    CHECK(h.option_int("race_laps") == 5 && h.option_text("netconf") == "a \"b\"" && std::get<float>(h.options["some_ratio"]) == 0.25f);
+    CHECK(h.option_int("race_laps") == 5 && h.option_text("netconf") == "a \"b\"" && h.option_text("entrance_addr") == "r=1;so=1" &&
+          std::get<float>(h.options["some_ratio"]) == 0.25f);
     CHECK(h.option_text("game_zone") == "US"); // the zone by its name (0 UNDEF, 1 JP, 2 US, ...)
 
     menu::RuntimeConfig config;
@@ -333,11 +335,18 @@ TEST(menu_game_state) {
     assign(vm, game, "car_color", Value::integer(3));
     assign(vm, game, "next_sequence", Value::string("single_race"));
     assign(vm, game, "difficulty", Value::string("HARD"));
+    CHECK(call(vm, game, "overrideLaps", {}).i == -1 && call(vm, game, "toggleMultiCategoryAI", {}).i == 0);
+    CHECK(call(vm, game, "overrideLaps", {Value::integer(7)}).i == 7);
+    CHECK(call(vm, game, "toggleMultiCategoryAI", {Value::integer(1)}).i == 1);
+    CHECK(call(vm, game, "overrideLaps", {}).i == 7 && call(vm, game, "toggleMultiCategoryAI", {}).i == 1);
+    CHECK(rt.game().lap_override == 7 && rt.game().multi_category_ai);
     CHECK(rt.game().race.course == "tsukuba" && rt.game().race.paint == 3 && vm.attribute(game, "course_code").as_string() == "tsukuba");
     CHECK(!rt.race_request()); // nothing finished yet
     call(vm, rt.context(), "finish");
     const std::optional<menu::RaceRequest> race = rt.race_request();
-    CHECK(race && race->sequence == "single_race" && race->car == "ka_01" && race->difficulty == "HARD" && race->max_entry == 6);
+    CHECK(race && race->sequence == "single_race" && race->car == "ka_01" && race->difficulty == "HARD" && race->max_entry == 6 && race->laps == 7);
+    call(vm, game, "overrideLaps", {Value::integer(-1)});
+    call(vm, game, "toggleMultiCategoryAI", {Value::integer(0)});
     CHECK(!rt.advance());
     // Credits (the configuration gives a new game 10,000) as the money text, and the garage.
     CHECK(vm.attribute(game, "money").as_string() == "--"); // nothing yet
@@ -1591,4 +1600,46 @@ TEST(disc_menu_gt_mode_tooltip_follows_the_focus) {
         CHECK(f.clean());
     }
     if (!run) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+}
+
+// Winning a Gran Turismo mode event and opening its post-race prize page pays the prize into the
+// player's credits and enables OK without script errors.
+TEST(disc_menu_prize_payout) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+    Flow f(*disc);
+    CHECK(f.gt_mode_with_a_car());
+    if (f.page() != "TopRoot") return;
+    menu::GameState& g = f.rt->game();
+    const s64 before = g.money;
+    menu::RaceResult won;
+    won.race = "am_sunday_0001", won.place = 0, won.time_ms = 185'432, won.distance_m = 4'090, won.garage_slot = g.riding_car;
+    const s64 prize = f.rt->race_finished(won);
+    CHECK(prize > 0);
+    menu::QuickWork& w = menu::quick_work(g);
+    w.race_label = won.race;
+    w.set("Laps", 2);
+    w.set("CourseLength", 2045);
+    w.set("IsSessionFinished", 1);
+    w.set("prize", s32(prize));
+    w.set("playerGridNumber", 0);
+    g.race.course = "tsukuba";
+    f.rt->start_project("quick-event");
+    CHECK(f.page() == "PrizeRoot");
+    // Step frames through the prize count-up animation until OK appears.
+    bool ok_shown = false;
+    for (int i = 0; i < 2500; ++i) {
+        f.rt->update();
+        const auto page = f.rt->current_page();
+        const auto ok = page ? page->child("OK") : nullptr;
+        if (ok && ok->get("visible").truthy()) {
+            ok_shown = true;
+            break;
+        }
+    }
+    std::printf("  prize %lld Cr: money %lld -> %lld, OK %s\n", static_cast<long long>(prize), static_cast<long long>(before),
+                static_cast<long long>(g.money), ok_shown ? "visible" : "hidden");
+    CHECK(ok_shown);
+    CHECK(g.money == before + prize);
+    CHECK(f.clean());
 }

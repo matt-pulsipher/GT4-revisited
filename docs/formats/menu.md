@@ -335,6 +335,11 @@ axis, `pad_*` one side); the room left shared by the expanding children (`pack_e
 `x_expand`), a filling one (`pack_fill_*`) takes its share, else it sits in its middle;
 `pack_end` / `pack_reverse` from the far end. **FBox** (also a page, ScaleBar, OptionMenu,
 SliderBar): each child by itself; an expanding one is put at the pad and filled or centered.
+Online Public Beta layouts use `packable` / `pack_children` (default on for HBox, VBox, FBox,
+SBox and MBox), `inner_pad_*` and `pack_pad_*`, `pack_type_x/y` (1 center, 2 start, 3 end, 4 fill),
+`pack_side` (2 right, 3 bottom), and separate position (`pack_allocate_x/y`) and size
+(`pack_allocate_w/h`) allocation flags; v2 packing is detected at the project level so dialogs
+without local v2 properties inside a v2 project do not fall back to v1 packing.
 **MBox**: a grid of `column` columns (2), `column_spacing`, `row_spacing`, columns and rows
 expanding when a child of theirs does. Any other composite gives each packing child the size
 it asks for. A face keeps its rectangle as fractions of its parent's (taken before any

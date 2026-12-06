@@ -13,6 +13,7 @@
 #include "gt4r/menu/layout.h"
 #include "gt4r/menu/project.h"
 #include "gt4r/menu/runtime.h"
+#include "gt4r/menu/runtime_internal.h"
 #include "gt4r/menu/text_table.h"
 
 #include <cstring>
@@ -108,7 +109,9 @@ TEST(layout_parses) {
     CHECK(car && car->find("camera_trans") && car->find("camera_trans")->items.size() == 3 && car->find("camera_trans")->items[1].values[0] == "1.5");
     CHECK(car && car->find("model_rotate")->type == "vector3" && car->find("model_rotate")->values.size() == 3);
     // A list whose count is wrong, a widget that does not end, text after the end.
-    CHECK(throws([] { menu::parse_layout(std::string_view("A { children [2] { B { name string {\"x\"} } } }")); }));
+    // A list's bracketed count is a hint: Online Public Beta and edited layouts can differ from the braced items.
+    const menu::Widget mismatched = menu::parse_layout(std::string_view("A { children [2] { B { name string {\"x\"} } } }"));
+    CHECK(mismatched.children().size() == 1 && mismatched.children()[0].name() == "x");
     CHECK(throws([] { menu::parse_layout(std::string_view("A { name string {\"x\"}")); }));
     CHECK(throws([] { menu::parse_layout(std::string_view("A { } B { }")); }));
 }
@@ -298,6 +301,72 @@ TEST(live_widget_properties) {
     CHECK(!vm.binary("[]", item, V::string("label")).as<script::Reference>()->get(vm).is_nil());
     vm.binary("[]", item, V::string("notice")).as<script::Reference>()->set(vm, V::string("kept"));
     CHECK(vm.attribute(item, "notice").as_string() == "kept");
+}
+
+// Online Public Beta v2 box packing: packable, pack_children, pack_type_x/y, pack_side,
+// inner_pad_*, pack_pad_*, and pack_allocate_y keeping y while growing w and h to fit a message.
+TEST(menu_packing_v2) {
+    const menu::Widget layout = menu::parse_layout(std::string_view(R"(RootWindow {
+	name string {"DialogRoot"}
+	packable digit {1}
+	pack_children digit {1}
+	children [1] {
+		VBox {
+			name string {"Dialog"}
+			pack_allocate_y digit {0}
+			pack_type_x digit {1}
+			geometry rectangle {160 136 320 136}
+			children [4] {
+				FrameImageFace { name string {"bg"} geometry rectangle {0 0 320 136} }
+				Composite { name string {"Title"} packable digit {1} pack_type_x digit {4} geometry rectangle {0 0 320 20} }
+				FBox {
+					name string {"Message"}
+					pack_type_x digit {4}
+					pack_type_y digit {4}
+					geometry rectangle {0 20 320 82}
+					inner_pad_left digit {10}
+					inner_pad_right digit {10}
+					inner_pad_top digit {16}
+					inner_pad_bottom digit {16}
+					children [1] {
+						TextFace { name string {"message"} is_face digit {0} packable digit {1} pack_type_x digit {4} pack_type_y digit {4} geometry rectangle {10 16 300 50} }
+					}
+				}
+				HBox {
+					name string {"Buttons"}
+					pack_side digit {3}
+					pack_type_x digit {4}
+					geometry rectangle {0 102 320 34}
+					children [1] {
+						FBox { name string {"OK"} pack_side digit {1} pack_type_x digit {1} geometry rectangle {90 0 140 32} }
+					}
+				}
+			}
+		}
+	}
+})"));
+    script::Vm vm;
+    const std::shared_ptr<menu::LiveWidget> page = menu::LiveWidget::build(layout, vm.root());
+    float measured_w = 480.0f, measured_h = 120.0f;
+    auto prev = menu::text_measure().measure;
+    menu::text_measure().measure = [&](const menu::LiveWidget&, float& w, float& h) { w = measured_w, h = measured_h; };
+    menu::pack_page(*page);
+    const menu::LiveWidget& dlg = *page->children[0];
+    const menu::Rect dr = *dlg.data.rect("geometry");
+    const menu::Rect bgr = *dlg.children[0]->data.rect("geometry");
+    const menu::Rect tr = *dlg.children[1]->data.rect("geometry");
+    const menu::Rect mr = *dlg.children[2]->data.rect("geometry");
+    const menu::Rect br = *dlg.children[3]->data.rect("geometry");
+    const menu::Rect okr = *dlg.children[3]->children[0]->data.rect("geometry");
+    CHECK(dr.w == 500 && dr.h == 206 && dr.x == 70 && dr.y == 136);
+    CHECK(bgr.w == 500 && bgr.h == 206 && tr.w == 500 && mr.w == 500 && mr.h == 152 && br.y == 172 && br.w == 500);
+    CHECK(okr.x == 180 && okr.w == 140);
+    // Shrinks back to the initial 320 x 136 when a short message replaces the long one.
+    measured_w = 100.0f, measured_h = 20.0f;
+    menu::pack_page(*page);
+    const menu::Rect dr2 = *dlg.data.rect("geometry");
+    CHECK(dr2.w == 320 && dr2.h == 136 && dr2.x == 160 && dr2.y == 136);
+    menu::text_measure().measure = std::move(prev);
 }
 
 // A PCSX2 texture pack's picture of a font's glyph picture, named as PCSX2 names it: the font reads

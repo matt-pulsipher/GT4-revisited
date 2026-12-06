@@ -1014,6 +1014,17 @@ g.method("menuRef", [s](Vm&, const Value&, Args a) {
         s->during_quick_menu = a.empty() || a[0].truthy();
         return Value{};
     });
+    g.method("overrideLaps", [s](Vm&, const Value&, Args a) {
+        if (!a.empty()) s->lap_override = arg_int(a, 0, -1);
+        return number(s->lap_override);
+    });
+    g.method("toggleMultiCategoryAI", [s](Vm&, const Value&, Args a) {
+        if (!a.empty()) s->multi_category_ai = a[0].truthy();
+        return number(s->multi_category_ai);
+    });
+    for (const char* toggle : {"toggleBonnetCam", "toggleInteriorCam", "toggleRaisedCam", "toggleRoofCam", "toggleGT3Cam",
+                               "toggleTriggerSensitivity", "toggleGaugeMode", "setTransmissionVolume"})
+        g.method(toggle, [](Vm&, const Value&, Args) { return Value{}; });
     // getAllMusicList() (0x165798): the streamed "racing" pieces, [title, artist, genre, number] each.
     g.method("getAllMusicList", [r](Vm&, const Value&, Args) {
         std::vector<Value> out;
@@ -1486,6 +1497,10 @@ void complete_race_request(Runtime& rt, RaceRequest& r) {
     // Gran Turismo 4's Arcade single race runs the Options' Race laps (race_laps), not its row's laps (sample_entry_6: 2);
     // its scripts do not set the laps. docs/formats/menu.md "Options".
     if (!prologue && r.sequence == "single_race" && r.laps <= 0) r.laps = laps_without_request(s, r.sequence, false, 0);
+    // Scripted lap override (MGame.overrideLaps): applies to raced events and synthesized races.
+    if (s.lap_override > 0 && !test && r.sequence != "machinetest" && r.sequence != "freerun" && r.sequence != "practice" &&
+        r.sequence != "time_trial")
+        r.laps = s.lap_override;
     // The B-spec driver's book and the course's marks (0x468690: a label ending in "24" is looked up without it;
     // 0x433C10 finds the course's record, none: no marks).
     // The race's course flag (cond + 0xCBE7, 0x468A40; set by 0x34C7E0 from the course's attribute text, 0x447F08: its
@@ -1679,6 +1694,8 @@ void install_game_natives(Runtime& rt, script::Module& menu) {
     {
         auto cls = make_class(menu, "MSystem");
         static_fn(*cls, "GetRegionCode", [r](Vm&, const Value&, Args) { return text(r->region()); });
+        static_fn(*cls, "GetMusicRegionCode", [r](Vm&, const Value&, Args) { return text(r->region()); });
+        static_fn(*cls, "IsNetworkEnable", [](Vm&, const Value&, Args) { return number(1); });
         static_fn(*cls, "GetLanguage", [r](Vm&, const Value&, Args) { return text(r->language()); });
         static_fn(*cls, "GetStaticLanguage", [r](Vm&, const Value&, Args) { return text(r->language()); });
         // SetLanguage (0x436170): the language by its code (the program's table 0x6AE404: JP, US, GB, FR, DE, IT, ES, PT, KR,
@@ -1995,6 +2012,7 @@ void install_game_natives(Runtime& rt, script::Module& menu) {
             db::SpecDb* db = d->get(n->config);
             const db::Labels* labels = db ? db->labels("GENERIC_CAR") : nullptr;
             const db::Table* names = db ? db->table("CAR_NAME_" + d->language) : nullptr;
+            if (!names && db) names = db->table("CAR_NAME_american");
             const std::optional<u32> id = labels && names ? labels->id(arg_text(a, 0)) : std::nullopt;
             const ByteSpan row = id ? names->row(*id) : ByteSpan{};
             return number(row.size() >= 16 ? s32(r32(row, 12)) : 0);
@@ -2020,6 +2038,7 @@ void install_game_natives(Runtime& rt, script::Module& menu) {
             in.range = a.size() > 3 ? opponents::F(arg_number(a, 3)) : opponents::F::raw(0x3B03126E); // 0.002
             in.count = a.size() > 4 ? arg_int(a, 4) : 5;
             in.dirt = a.size() > 5 && arg_int(a, 5) != 0;
+            in.all_categories = np->state().multi_category_ai;
             in.category = [d](const std::string& label, int& c) {
                 const ByteSpan r = d->car_row(label);
                 if (r.size() <= 0x11) return false;

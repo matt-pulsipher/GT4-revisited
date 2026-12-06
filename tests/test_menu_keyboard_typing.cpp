@@ -42,3 +42,51 @@ TEST(disc_menu_name_entry_typed) {
     std::printf("  after Enter: %s\n", f.page().c_str());
     fs::remove_all(dir);
 }
+
+// Cloned template keys (named key_0_0 instead of key_a, carrying their letter in a child "label"
+// TextFace) are found by KeyboardTyping without needing a disc.
+TEST(menu_keyboard_typing_by_label) {
+    const menu::Widget layout = menu::parse_layout(std::string_view(R"(RootWindow {
+	name string {"EntryRoot"}
+	children [1] {
+		Composite {
+			name string {"Keyboard"}
+			children [4] {
+				InputTextFace { name string {"input"} }
+				Composite {
+					name string {"key_0_0"}
+					can_focus digit {1}
+					children [1] { TextFace { name string {"label"} text string {"G"} } }
+				}
+				Composite {
+					name string {"key_0_1"}
+					can_focus digit {1}
+					children [1] { TextFace { name string {"label"} text string {"T"} } }
+				}
+				Composite { name string {"key_enter"} can_focus digit {1} }
+			}
+		}
+	}
+})"));
+    menu::Runtime rt([](const std::string&) -> std::optional<Bytes> { return std::nullopt; });
+    std::shared_ptr<menu::LiveWidget> page = menu::LiveWidget::build(layout, rt.vm().root(), &rt);
+    CHECK(menu::KeyboardTyping::keyboard_of(page.get()) == page->children[0].get());
+    std::string pressed;
+    page->define("onActivate", script::Vm::native("onActivate", [&](script::Vm&, const script::Value&, script::Args args) {
+        if (args.size() >= 2) {
+            const script::Value w = rt.vm().attribute(args[1], "widget");
+            if (auto live = w.as<menu::LiveWidget>()) {
+                if (live->name == "key_enter") pressed += '\n';
+                else if (auto lbl = live->child("label")) pressed += lbl->data.text("text");
+            }
+        }
+        return script::Value::integer(2);
+    }));
+    rt.open_page(page, true);
+    rt.settle();
+    menu::KeyboardTyping typing;
+    typing.type("gt\n");
+    for (int i = 0; i < 40 && typing.pending(); ++i) typing.step(rt), rt.update();
+    rt.settle();
+    CHECK(pressed == "GT\n");
+}

@@ -15,6 +15,24 @@ LiveWidget* find_named(LiveWidget& w, const std::string& name, bool shown_only) 
     return nullptr;
 }
 
+// Builds whose on-screen keyboard clones a template key in script (instead of naming each key
+// "key_a" .. "key_z") put the letter in the cloned key's "label" TextFace.
+LiveWidget* find_by_label(LiveWidget& w, char lower) {
+    for (const std::shared_ptr<LiveWidget>& c : w.children) {
+        if (!c || !c->shown() || c->insensitive()) continue;
+        if (c->can_focus()) {
+            const std::shared_ptr<LiveWidget> label = c->child("label");
+            if (label) {
+                const std::string text = label->data.text("text");
+                if (text.size() == 1 && std::tolower(static_cast<unsigned char>(text[0])) == static_cast<unsigned char>(lower))
+                    return c.get();
+            }
+        }
+        if (LiveWidget* f = find_by_label(*c, lower)) return f;
+    }
+    return nullptr;
+}
+
 } // namespace
 
 LiveWidget* KeyboardTyping::keyboard_of(LiveWidget* page) {
@@ -44,6 +62,7 @@ bool KeyboardTyping::step(Runtime& rt) {
     queue_.pop_front();
     const std::string name = ch == '\b' ? "key_backspace" : ch == '\n' ? "key_enter" : std::string("key_") + ch;
     LiveWidget* key = find_named(*keyboard, name, true);
+    if (!key && ch != '\b' && ch != '\n') key = find_by_label(*keyboard, ch);
     if (!key) return true;
     rt.set_focus(*page, key->self());
     rt.key(Key::Accept);

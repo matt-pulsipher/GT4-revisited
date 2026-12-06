@@ -843,6 +843,18 @@ Value make_car_value(GameNatives& n, std::shared_ptr<CarHandle> c) {
         make_used_condition(d, r, u32(meters));
         return Value{};
     });
+    // makeNew(): resets odometer, wear, oil, dirt, and body condition to a brand-new car.
+    car->method("makeNew", [rec](Vm&, const Value&, Args) {
+        CarRecord& r = rec();
+        r.set_odometer(0);
+        if (!r.no_wear()) {
+            r.set_condition(1, -300000.0f);
+            r.set_condition(2, 0.0f);
+            r.set_condition(4, 0.0f);
+        }
+        r.set_condition(3, 0.0f);
+        return Value{};
+    });
     // getUsedPrice (0x441128): the new price (GENERIC_CAR +0x08) times the factor of the first row of the program's
     // table 0x6A6988 ({s32 thousands of km, f32 factor} x 10; -1 the last) whose distance is above the odometer's.
     auto used_price = [c, rec, db]() -> s32 {

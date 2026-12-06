@@ -352,6 +352,9 @@ struct GameState {
     // diary sets it (0x42F0E0), as does setNeedSave.
     bool need_save = false;
     bool during_quick_menu = false;
+    // Online Public Beta / mod script overrides (MGame.overrideLaps, MGame.toggleMultiCategoryAI).
+    int lap_override = -1;
+    bool multi_category_ai = false;
 
     // A race sequence (the menus left for a race, until they are back): what its result routines
     // keep between its runs. A sequence starts when the scripts that asked for it finish.

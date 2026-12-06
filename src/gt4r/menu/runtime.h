@@ -6,7 +6,7 @@
 // own event loop) while the pages go on drawing. docs/formats/menu.md ("Running") has what
 // follows the program and what is still judged from how the scripts use it.
 
-#include "disc/core_image.h"
+#include "gt4r/disc/program_image.h"
 #include "gt4r/menu/game.h"
 #include "gt4r/menu/native.h"
 #include "gt4r/menu/project.h"
@@ -146,7 +146,7 @@ struct RuntimeConfig {
     // The program's image by the one or the other; null without a program. Throws as they do.
     std::shared_ptr<const gt3r::CoreImage> image() const {
         if (program_image) return program_image();
-        return program ? std::make_shared<const gt3r::CoreImage>(gt3r::CoreImage::decode(program())) : nullptr;
+        return program ? std::make_shared<const gt3r::CoreImage>(decode_program(program())) : nullptr;
     }
     std::string data_dir;        // where the options are kept ("" : not kept)
     bool console_card = false;   // a console's memory card and its dialogs (the original's pages), instead of saves of their own (no_card.h)
@@ -368,6 +368,7 @@ private:
     std::unique_ptr<GameState> game_;
     std::unique_ptr<script::Vm> vm_;
     bool booted_ = false;
+    bool v2_packing_ = false;
     std::shared_ptr<Project> project_, common_;
     std::map<std::string, std::map<std::string, std::string>> added_text_; // add_text's
     std::shared_ptr<LiveWidget> root_widget_, common_widget_; // the projects'

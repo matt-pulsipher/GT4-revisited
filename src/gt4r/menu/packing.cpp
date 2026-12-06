@@ -23,15 +23,29 @@ enum class BoxKind { None, Line, Free, Grid };
 
 BoxKind kind_of(const LiveWidget& w) {
     if (w.is("HBox") || w.is("VBox")) return BoxKind::Line;
-    if (w.is("FBox") || w.is("RootWindow") || w.is("ScaleBar") || w.is("OptionMenu") || w.is("SliderBar")) return BoxKind::Free;
+    if (w.is("FBox") || w.is("SBox") || w.is("RootWindow") || w.is("ScaleBar") || w.is("OptionMenu") || w.is("SliderBar")) return BoxKind::Free;
     if (w.is("MBox")) return BoxKind::Grid;
     return BoxKind::None;
 }
 
+bool is_layout_box(const LiveWidget& w) { return w.is("HBox") || w.is("VBox") || w.is("FBox") || w.is("SBox") || w.is("MBox"); }
+
 bool packing(const LiveWidget& w) { return w.data.number("packing") != 0; }
-bool takes_part(const LiveWidget& box, const LiveWidget& c) { return !is_face(c) && c.visible() && packing(box) == packing(c); }
 float num(const LiveWidget& w, const char* name, float fallback = 0) { return w.data.has(name) ? w.data.number(name) : fallback; }
 bool flag(const LiveWidget& w, const char* a, const char* b) { return num(w, a) != 0 || num(w, b) != 0; }
+
+// Online Public Beta layouts replace retail's `packing` / `pack_expand_*` / `pack_fill_*` /
+// `pad_*` with `packable`, `pack_children`, `pack_type_x/y`, `pack_side`, `inner_pad_*`,
+// `pack_pad_*`, and separate position/size `pack_allocate_x/y/w/h`.
+bool has_v2_props(const LiveWidget& w) {
+    for (const char* k : {"packable", "pack_children", "pack_type_x", "pack_type_y", "pack_side", "inner_pad_left", "inner_pad_right",
+                          "inner_pad_top", "inner_pad_bottom", "pack_allocate_w", "pack_allocate_h", "pack_pad", "pack_pad_left",
+                          "pack_pad_right", "pack_pad_top", "pack_pad_bottom"})
+        if (w.data.has(k)) return true;
+    for (const auto& c : w.children)
+        if (c && has_v2_props(*c)) return true;
+    return false;
+}
 
 struct Box {
     float x = 0, y = 0, w = 0, h = 0;
@@ -73,23 +87,92 @@ void follow(LiveWidget& c, const LiveWidget& parent) {
 struct Pads {
     float l, r, t, b;
 };
-// `border_width` sets both pads of its axis; a `pad_*` its own side.
+// `border_width` sets both pads of its axis; a `pad_*` (or Online Beta's `inner_pad_*`) its own side.
 Pads pads_of(const LiveWidget& w) {
     const float bw = num(w, "border_width"), bh = num(w, "border_height");
-    return {num(w, "pad_left", bw), num(w, "pad_right", bw), num(w, "pad_top", bh), num(w, "pad_bottom", bh)};
+    auto side = [&](const char* a, const char* b, float d) { return w.data.has(a) ? w.data.number(a) : w.data.has(b) ? w.data.number(b) : d; };
+    return {side("pad_left", "inner_pad_left", bw), side("pad_right", "inner_pad_right", bw), side("pad_top", "inner_pad_top", bh),
+            side("pad_bottom", "inner_pad_bottom", bh)};
+}
+
+Pads outer_pads(const LiveWidget& w) {
+    const float pp = num(w, "pack_pad");
+    return {num(w, "pack_pad_left", pp), num(w, "pack_pad_right", pp), num(w, "pack_pad_top", pp), num(w, "pack_pad_bottom", pp)};
 }
 
 struct Packer {
+    bool v2 = false;
     std::map<const LiveWidget*, Box> request; // a widget's asked size (its +0x4C, +0x50)
     struct LineInfo {
         int count = 0, expanding = 0;
     };
     std::map<const LiveWidget*, LineInfo> lines;
 
+    bool packs_children(const LiveWidget& w) const {
+        if (!v2) return packing(w);
+        return w.data.has("pack_children") ? w.data.number("pack_children") != 0 : is_layout_box(w);
+    }
+    bool is_packable(const LiveWidget& w) const {
+        if (!v2) return packing(w);
+        if (w.data.has("packable")) return w.data.number("packable") != 0;
+        if (is_layout_box(w)) return true;
+        const LiveWidget* p = w.parent_widget();
+        const LiveWidget* pp = p ? p->parent_widget() : nullptr;
+        const LiveWidget* om = pp ? pp->parent_widget() : nullptr;
+        return p && p->name == "vbox" && pp && pp->name == "popup" && om && om->is("OptionMenu");
+    }
+    bool takes_part(const LiveWidget& box, const LiveWidget& c) const {
+        if (is_face(c) || !c.visible()) return false;
+        return v2 ? (packs_children(box) && is_packable(c)) : (packing(box) == packing(c));
+    }
+    int type_of(const LiveWidget& c, bool x_axis) const { return v2 ? int(num(c, x_axis ? "pack_type_x" : "pack_type_y")) : 0; }
+    bool expand_of(const LiveWidget& c, bool x_axis) const {
+        return flag(c, x_axis ? "pack_expand_x" : "pack_expand_y", x_axis ? "x_expand" : "y_expand") || type_of(c, x_axis) != 0;
+    }
+    bool fill_of(const LiveWidget& c, bool x_axis) const {
+        return flag(c, x_axis ? "pack_fill_x" : "pack_fill_y", x_axis ? "x_fill" : "y_fill") || type_of(c, x_axis) == 4;
+    }
+    float align_offset(const LiveWidget& c, bool x_axis, float slack) const {
+        const int t = type_of(c, x_axis);
+        if (t == 2) return 0.0f;
+        if (t == 3) return slack;
+        return slack * 0.5f;
+    }
+    bool at_end(const LiveWidget& c, bool across) const {
+        return num(c, "pack_end") != 0 || num(c, "pack_reverse") != 0 || (v2 && int(num(c, "pack_side")) == (across ? 2 : 3));
+    }
+    void place(LiveWidget& c, const Box& b) const {
+        if (!v2) return put(c, b);
+        const Box cur = rect_of(c);
+        Box out = b;
+        if (num(c, "pack_allocate_x", 1) == 0) out.x = cur.x;
+        if (num(c, "pack_allocate_y", 1) == 0) out.y = cur.y;
+        put(c, out);
+    }
+
     // What a child asks of its box (0x263B80): its size, or with `packing` its request on the
     // axes it allocates (`pack_allocate_x/y`, on by default), at least its minimum.
     Box asked(const LiveWidget& c) {
         Box b = rect_of(c);
+        if (v2) {
+            if (is_packable(c)) {
+                const float iw = c.data.has("pack_iw") ? c.data.number("pack_iw") : b.w;
+                const float ih = c.data.has("pack_ih") ? c.data.number("pack_ih") : b.h;
+                b.w = iw, b.h = ih;
+                const Box r = request[&c];
+                if (c.is("TextFace")) {
+                    if (num(c, "pack_allocate_w", 1) != 0) b.w = r.w;
+                    if (num(c, "pack_allocate_h", 1) != 0) b.h = r.h;
+                } else if (packs_children(c)) {
+                    if (num(c, "pack_allocate_w", 1) != 0) b.w = std::max(iw, r.w);
+                    if (num(c, "pack_allocate_h", 1) != 0) b.h = std::max(ih, r.h);
+                }
+                b.w = std::max(b.w, num(c, "minimum_width")), b.h = std::max(b.h, num(c, "minimum_height"));
+            }
+            const Pads op = outer_pads(c);
+            b.w += op.l + op.r, b.h += op.t + op.b;
+            return b;
+        }
         if (packing(c)) {
             const Box r = request[&c];
             if (num(c, "pack_allocate_x", 1) != 0) b.w = r.w;
@@ -123,7 +206,7 @@ struct Packer {
                 const Box a = asked(*c);
                 if (li.count) along += num(w, "spacing");
                 along += across ? a.w : a.h, side = std::max(side, across ? a.h : a.w);
-                li.expanding += across ? flag(*c, "pack_expand_x", "x_expand") : flag(*c, "pack_expand_y", "y_expand");
+                li.expanding += expand_of(*c, across);
                 ++li.count;
             }
             if (across) r.w = along + p.l + p.r, r.h = side + p.t + p.b;
@@ -163,10 +246,11 @@ struct Packer {
 
     // A child takes the size it asks for (0x263C40).
     void to_request(LiveWidget& c) {
-        if (is_face(c) || !c.visible() || !packing(c)) return;
+        if (is_face(c) || !c.visible() || !is_packable(c)) return;
         Box b = rect_of(c);
         const Box a = asked(c);
-        b.w = a.w, b.h = a.h;
+        const Pads op = v2 ? outer_pads(c) : Pads{};
+        b.w = std::max(a.w - op.l - op.r, 0.0f), b.h = std::max(a.h - op.t - op.b, 0.0f);
         put(c, b);
     }
 
@@ -193,26 +277,30 @@ struct Packer {
                 to_request(c);
                 if (takes_part(w, c)) {
                     const Box cb = rect_of(c);
+                    const Pads op = v2 ? outer_pads(c) : Pads{};
+                    const float ml = across ? op.l : op.t, mr = across ? op.r : op.b;
+                    const float cl = across ? op.t : op.l, cr = across ? op.b : op.r;
                     float cm = across ? cb.w : cb.h, cc = across ? cb.h : cb.w, om = 0, oc = 0;
-                    float slot = cm;
-                    const bool ex_along = across ? flag(c, "pack_expand_x", "x_expand") : flag(c, "pack_expand_y", "y_expand");
-                    const bool fill_along = across ? flag(c, "pack_fill_x", "x_fill") : flag(c, "pack_fill_y", "y_fill");
-                    const bool ex_cross = across ? flag(c, "pack_expand_y", "y_expand") : flag(c, "pack_expand_x", "x_expand");
-                    const bool fill_cross = across ? flag(c, "pack_fill_y", "y_fill") : flag(c, "pack_fill_x", "x_fill");
+                    float slot = cm + ml + mr;
+                    const bool ex_along = expand_of(c, across);
+                    const bool fill_along = fill_of(c, across);
+                    const bool ex_cross = expand_of(c, !across);
+                    const bool fill_cross = fill_of(c, !across);
                     if (ex_along) {
-                        slot = cm + extra;
+                        slot += extra;
                         if (fill_along) cm += extra;
-                        else om = extra * 0.5f;
+                        else om = align_offset(c, across, extra);
                     }
                     if (ex_cross) {
-                        if (fill_cross) cc = room;
-                        else oc = (room - cc) * 0.5f;
+                        const float croom = room - cl - cr;
+                        if (fill_cross) cc = croom;
+                        else oc = align_offset(c, !across, croom - cc);
                     }
                     float pos;
-                    if (num(c, "pack_end") != 0 || num(c, "pack_reverse") != 0) pos = back - slot + om, back -= slot + gap;
-                    else pos = front + om, front += slot + gap;
-                    if (across) put(c, {pos, cs + oc, std::max(cm, 0.0f), std::max(cc, 0.0f)});
-                    else put(c, {cs + oc, pos, std::max(cc, 0.0f), std::max(cm, 0.0f)});
+                    if (at_end(c, across)) pos = back - slot + ml + om, back -= slot + gap;
+                    else pos = front + ml + om, front += slot + gap;
+                    if (across) place(c, {pos, cs + cl + oc, std::max(cm, 0.0f), std::max(cc, 0.0f)});
+                    else place(c, {cs + cl + oc, pos, std::max(cc, 0.0f), std::max(cm, 0.0f)});
                 }
                 child_draw(c, w);
             }
@@ -223,18 +311,21 @@ struct Packer {
                 to_request(c);
                 if (takes_part(w, c)) {
                     Box b = rect_of(c);
+                    const Pads op = v2 ? outer_pads(c) : Pads{};
                     float ox = 0, oy = 0;
-                    if (flag(c, "pack_expand_x", "x_expand")) {
-                        b.x = p.l;
-                        if (flag(c, "pack_fill_x", "x_fill")) b.w += ew;
-                        else ox = ew * 0.5f;
+                    if (expand_of(c, true)) {
+                        b.x = p.l + op.l;
+                        const float room = self.w - p.l - p.r - op.l - op.r;
+                        if (fill_of(c, true)) b.w = v2 ? room : b.w + ew;
+                        else ox = v2 ? align_offset(c, true, room - b.w) : ew * 0.5f;
                     }
-                    if (flag(c, "pack_expand_y", "y_expand")) {
-                        b.y = p.t;
-                        if (flag(c, "pack_fill_y", "y_fill")) b.h += eh;
-                        else oy = eh * 0.5f;
+                    if (expand_of(c, false)) {
+                        b.y = p.t + op.t;
+                        const float room = self.h - p.t - p.b - op.t - op.b;
+                        if (fill_of(c, false)) b.h = v2 ? room : b.h + eh;
+                        else oy = v2 ? align_offset(c, false, room - b.h) : eh * 0.5f;
                     }
-                    put(c, {b.x + ox, b.y + oy, std::max(b.w, 0.0f), std::max(b.h, 0.0f)});
+                    place(c, {b.x + ox, b.y + oy, std::max(b.w, 0.0f), std::max(b.h, 0.0f)});
                 }
                 child_draw(c, w);
             }
@@ -303,9 +394,14 @@ struct Packer {
 // widget keeps them.
 void note_face_sizes(LiveWidget& w) {
     for (const auto& c : w.children) {
-        if (is_face(*c) && c->data.rect("geometry") && !c->data.has("pack_pw")) {
-            const Box pb = rect_of(w);
-            c->set_property("pack_pw", Value::number(pb.w)), c->set_property("pack_ph", Value::number(pb.h));
+        if (const std::optional<Rect> g = c->data.rect("geometry")) {
+            if (is_face(*c) && !c->data.has("pack_pw")) {
+                const Box pb = rect_of(w);
+                c->set_property("pack_pw", Value::number(pb.w)), c->set_property("pack_ph", Value::number(pb.h));
+            }
+            if (!is_face(*c) && !c->data.has("pack_iw")) {
+                c->set_property("pack_iw", Value::number(g->w)), c->set_property("pack_ih", Value::number(g->h));
+            }
         }
         note_face_sizes(*c);
     }
@@ -319,9 +415,12 @@ void faces_follow(LiveWidget& w) {
         if (is_face(*c)) follow(*c, w), faces_follow(*c);
 }
 
-void pack_page(LiveWidget& page) {
+bool page_has_v2_props(const LiveWidget& page) { return has_v2_props(page); }
+
+void pack_page(LiveWidget& page, bool project_v2) {
     note_face_sizes(page); // (widgets made since)
     Packer p;
+    p.v2 = project_v2 || has_v2_props(page);
     p.update(page);
     p.draw(page);
 }
