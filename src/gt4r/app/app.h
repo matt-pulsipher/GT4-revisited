@@ -489,6 +489,9 @@ struct RaceStart {
     // Each entry's skill by the entry's number (Quick race's custom race): percents of the arcs' speeds, the braking and the
     // throttle over the event's (sim::ai::Pace::skill_*; 100 the event's own). Empty: none.
     std::vector<std::array<u8, 3>> skills;
+    // Ours (the custom race): the catch-up, as Gran Turismo 4's own online races have it (net::lan_boost: 0 none, 1 and 2 the
+    // cars behind hurried), and the tire wear (net::lan_wear: -1 the race's own, 0 none, 1 and 2).
+    int boost = 0, lan_wear = -1;
 };
 std::unique_ptr<Screen> make_race_screen(App& app, const RaceStart& start);
 // The photo shoot the menus ask for (the sequence "photo_shoot"): the location and the car of the running menus' request; it runs the

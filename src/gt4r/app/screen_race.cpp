@@ -197,6 +197,7 @@ struct Setup {
     std::string entries_file; // `entries=<path>`: the entries' equipment records and grid places from a file (a captured race's)
     int demo_skip = 0;       // its steps run unseen first (`skip`)
     bool solo = false;       // a run alone (a recorded free run's)
+    int boost = 0, lan_wear = -1; // ours: the custom race's catch-up and tire wear (RaceStart::boost, ::lan_wear)
     std::array<u8, 3> skill{}; // `skill=<arcs>:<braking>:<throttle>`: every opponent's skill percents (sim::ai::Pace::skill_*)
     int save_replay = 0; // `save=1`: the run `replay=N` drove saved as a replay file; `save=N`: the run at its step N
     bool photo_pause = false; // `photo=1`: Select in its replay opens the photo pause (as the Replay Theater's and the photo drive's)
@@ -805,6 +806,7 @@ public:
             for (size_t i = 1; i < ws.pace.skill_corner.size() && i < size_t(setup.cars); ++i)
                 ws.pace.skill_corner[i] = setup.skill[0], ws.pace.skill_brake[i] = setup.skill[1], ws.pace.skill_throttle[i] = setup.skill[2];
         if (setup.online) ws.lan_wear = setup.online->rules.tire_wear ? 1 : 0, ws.lan_boost = setup.online->rules.boost;
+        else ws.lan_wear = setup.lan_wear, ws.lan_boost = setup.boost;
         ws.bspec_book = setup.bspec_book, ws.bspec_course_marks = setup.bspec_course_marks, ws.bspec_course_known = setup.bspec_course_known;
         ws.bspec_info = setup.bspec_info;
         ws.event_row = setup.event_row;
@@ -3898,6 +3900,7 @@ public:
                         setup_.pace.skill_corner[i] = chosen->skills[i][0], setup_.pace.skill_brake[i] = chosen->skills[i][1];
                         setup_.pace.skill_throttle[i] = chosen->skills[i][2];
                     }
+                setup_.boost = chosen->boost, setup_.lan_wear = chosen->lan_wear;
                 arcade_tires(app, setup_, q);
                 if (sequence_ == "single_race") apply_arcade_options(setup_);
                 if (sequence_ == "photo_develop") develop_setup();

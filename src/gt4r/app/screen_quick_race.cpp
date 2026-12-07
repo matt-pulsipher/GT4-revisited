@@ -140,6 +140,15 @@ GridOrder grid_order_of(const std::string& t) {
         if (t == kGridOrderKeys[i]) return GridOrder(i);
     return GridOrder::Listed;
 }
+// The catch-up: Gran Turismo 4's own online races' Boost (net::lan_boost): the cars behind hurried, by up to 7 % (Weak) or
+// 10 % (Strong) a car's gap past 20 m and 10 m.
+constexpr const char* kCatchUpNames[] = {"Off", "Weak", "Strong"};
+constexpr const char* kCatchUpKeys[] = {"off", "weak", "strong"};
+int catch_up_of(const std::string& t) {
+    for (int i = 0; i < 3; ++i)
+        if (t == kCatchUpKeys[i] || t == std::to_string(i)) return i;
+    return t == "on" ? 1 : 0;
+}
 constexpr int kDefaultSkill = 3;
 int skill_of(const std::string& t) { // a number (0 Beginner .. 4 Expert) or a name; "" the default
     if (t.empty()) return kDefaultSkill;
@@ -157,6 +166,7 @@ struct CustomRace {
     std::string course;
     int laps = 2, place = -1; // the player's start place (0 the front; -1 the back)
     GridOrder order = GridOrder::Listed;
+    int catch_up = 0; // kCatchUpNames
     PickedCar car;
     std::vector<PickedCar> opponents;
     std::vector<int> skills; // by the opponent's number (kSkills; past its end: kDefaultSkill)
@@ -187,6 +197,7 @@ struct CustomRace {
         if (const std::string v = get("laps"); !v.empty()) laps = std::clamp(std::atoi(v.c_str()), 1, kMaxLaps);
         if (const std::string v = get("place"); !v.empty()) place = std::atoi(v.c_str());
         order = grid_order_of(get("grid_order"));
+        catch_up = catch_up_of(get("catch_up"));
         car = parse(get("car"));
         opponents.clear(), skills.clear();
         const int n = std::clamp(std::atoi(get("opponents").c_str()), 0, 63);
@@ -196,6 +207,7 @@ struct CustomRace {
         cfg.set(section, "name", name), cfg.set(section, "course", course), cfg.set(section, "laps", std::to_string(laps));
         cfg.set(section, "place", std::to_string(place)), cfg.set(section, "car", car.label + ":" + std::to_string(car.paint));
         cfg.set(section, "grid_order", kGridOrderKeys[int(order)]);
+        cfg.set(section, "catch_up", kCatchUpKeys[std::clamp(catch_up, 0, 2)]);
         cfg.set(section, "opponents", std::to_string(opponents.size()));
         for (size_t k = 0; k < opponents.size(); ++k)
             cfg.set(section, "opponent" + std::to_string(k + 1), opponents[k].label + ":" + std::to_string(opponents[k].paint) + ":" + std::to_string(skill(k)));
@@ -645,7 +657,7 @@ private:
     // (each car's picture, name and color, and its driver's skill) at the right; Save, Delete and Start along the bottom. The
     // pad's Up and Down go through every row in that order, Left and Right change the row's value (on the buttons: the next
     // button), Cross presses it.
-    enum class CRow { Course, Laps, Gearbox, Order, Opponents, Place, SkillAll, Fill, Grid, Save, Delete, Start };
+    enum class CRow { Course, Laps, Gearbox, CatchUp, Order, Opponents, Place, SkillAll, Fill, Grid, Save, Delete, Start };
     struct CRowAt {
         CRow kind;
         int grid; // Grid: the lineup's row
@@ -655,7 +667,7 @@ private:
     static constexpr float kButtonY = 316, kButtonH = 22, kLineH = 26, kGridBottom = kButtonY - 4;
     enum PointerList { kListRow, kListBack, kListForward, kListLineup };
 
-    std::vector<CRow> left_rows() const { return {CRow::Course, CRow::Laps, CRow::Gearbox, CRow::Order}; }
+    std::vector<CRow> left_rows() const { return {CRow::Course, CRow::Laps, CRow::Gearbox, CRow::CatchUp, CRow::Order}; }
     std::vector<CRow> right_rows() {
         if (field_size(custom_.course) <= 1) return {CRow::Opponents};
         return {CRow::Opponents, CRow::Place, CRow::SkillAll, CRow::Fill};
@@ -724,6 +736,7 @@ private:
         case CRow::Laps: return std::to_string(custom_.laps);
         case CRow::Gearbox: return manual_ ? "Manual" : "Automatic";
         case CRow::Order: return kGridOrderNames[int(custom_.order)];
+        case CRow::CatchUp: return kCatchUpNames[std::clamp(custom_.catch_up, 0, 2)];
         case CRow::Opponents: return field_size(custom_.course) <= 1 ? std::string("None on this course") : std::to_string(custom_.opponents.size());
         case CRow::Place: return place_name((custom_.place < 0 ? cars - 1 : std::min(custom_.place, cars - 1)) + 1) + " of " + std::to_string(cars);
         case CRow::SkillAll: return custom_.opponents.empty() ? std::string("-") : skills_same() ? std::string(kSkills[custom_.skill(0)].name) : std::string("Mixed");
@@ -736,6 +749,7 @@ private:
         case CRow::Laps: return "Laps";
         case CRow::Gearbox: return "Transmission";
         case CRow::Order: return "Grid order";
+        case CRow::CatchUp: return "Catch-up";
         case CRow::Opponents: return "Opponents";
         case CRow::Place: return "Your place";
         case CRow::SkillAll: return "Skill for all";
@@ -774,6 +788,7 @@ private:
         case CRow::Laps: custom_.laps = std::clamp(custom_.laps + d, 1, kMaxLaps); break;
         case CRow::Gearbox: manual_ = !manual_, keep(); break;
         case CRow::Order: custom_.order = GridOrder((int(custom_.order) + step + 4) % 4); break;
+        case CRow::CatchUp: custom_.catch_up = (custom_.catch_up + step + 3) % 3; break;
         case CRow::Opponents: {
             if (most <= 0) return;
             const int n = std::clamp(int(custom_.opponents.size()) + d, 1, most);
@@ -1107,6 +1122,7 @@ private:
             s.menus = rt.get(), s.sequence = "single_race";
             custom_.place = std::min(custom_.place, n);
             s.grid_slots = custom_.grid_slots(ranked_opponents(n));
+            s.boost = std::clamp(custom_.catch_up, 0, 2);
             s.skills.assign(size_t(n) + 1, {100, 100, 100});
             for (int i = 1; i <= n; ++i) {
                 const Skill& k = kSkills[custom_.skill(size_t(i - 1))];
@@ -1370,6 +1386,7 @@ private:
             else if (k == "course") custom_.course = v;
             else if (k == "place") custom_.place = std::atoi(v.c_str()) - 1;
             else if (k == "order") custom_.order = grid_order_of(v);
+            else if (k == "catchup") custom_.catch_up = catch_up_of(v);
             else if (k == "race") {
                 for (const CustomRace& c : saved_)
                     if (c.name == v) custom_ = c, page = "custom";

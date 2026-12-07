@@ -623,7 +623,11 @@ void RaceWorld::build_simulation() {
                 std::copy(wear.begin(), wear.end(), rule_block + 0x2C);
                 session_->set_wear_rules(rule_block, false, program);
                 net::lan_boost(program, setup_.lan_boost, setup_.pace);
-            }
+            } else if (setup_.lan_boost > 0) // (ours: a custom race's catch-up, the event's wear kept)
+                net::lan_boost(program, setup_.lan_boost, setup_.pace);
+            if (setup_.lan_boost > 0)
+                LOG_INFO("Drive: catch-up %d: the cars behind hurried by up to %d %% (from %d m, fully at %d m)", setup_.lan_boost,
+                         setup_.pace.fast_pct, setup_.pace.fast_start_m, setup_.pace.fast_full_10m * 10);
             // The computer drivers: every car but the player's (his too when he watches).
             // The player's own car keeps a driver that plans but does not drive (the program's pad car: its decision each
             // step, the suggested gear from it).
