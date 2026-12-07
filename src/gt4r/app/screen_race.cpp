@@ -4105,7 +4105,12 @@ public:
                     }
                 hud_->draw_map_on_screen(dst.x, dst.y, k, marks, opacity);
             };
-            enter_quick(0, true, prologue_hud_ && is_license(sequence_)); // (Prologue's lesson: its guide film first)
+            if (chosen && chosen->qualifying) {
+                // Ours (a custom race's Qualifying): the Free Qualify at once (the pause's Exit ends it), then the race's menus.
+                LOG_INFO("Drive: a Free Qualify first");
+                free_qualify(app);
+            } else
+                enter_quick(0, true, prologue_hud_ && is_license(sequence_)); // (Prologue's lesson: its guide film first)
         } else if (menus_) {
             leave_to_menus(app);
         }

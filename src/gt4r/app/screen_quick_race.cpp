@@ -177,6 +177,7 @@ struct CustomRace {
     GridOrder order = GridOrder::Listed;
     int catch_up = 0; // kCatchUpNames
     int opponent_cars = 0; // kOpponentCarNames
+    bool qualifying = false; // a Free Qualify before the race (the grid by best laps)
     PickedCar car;
     std::vector<PickedCar> opponents;
     std::vector<int> skills; // by the opponent's number (kSkills; past its end: kDefaultSkill)
@@ -209,6 +210,7 @@ struct CustomRace {
         order = grid_order_of(get("grid_order"));
         catch_up = catch_up_of(get("catch_up"));
         opponent_cars = opponent_cars_of(get("opponent_cars"));
+        qualifying = get("qualifying") == "on";
         car = parse(get("car"));
         opponents.clear(), skills.clear();
         const int n = std::clamp(std::atoi(get("opponents").c_str()), 0, 63);
@@ -222,6 +224,7 @@ struct CustomRace {
         cfg.set(section, "grid_order", kGridOrderKeys[int(order)]);
         cfg.set(section, "catch_up", kCatchUpKeys[std::clamp(catch_up, 0, 2)]);
         cfg.set(section, "opponent_cars", kOpponentCarKeys[std::clamp(opponent_cars, 0, 2)]);
+        cfg.set(section, "qualifying", qualifying ? "on" : "off");
         cfg.set(section, "opponents", std::to_string(opponents.size()));
         for (size_t k = 0; k < opponents.size(); ++k)
             cfg.set(section, "opponent" + std::to_string(k + 1), opponents[k].label + ":" + std::to_string(opponents[k].paint) + ":" + std::to_string(skill(k)));
@@ -672,7 +675,7 @@ private:
     // (each car's picture, name and color, and its driver's skill) at the right; Save, Delete and Start along the bottom. The
     // pad's Up and Down go through every row in that order, Left and Right change the row's value (on the buttons: the next
     // button), Cross presses it.
-    enum class CRow { Course, Laps, Gearbox, CatchUp, Order, Vehicles, Opponents, Place, SkillAll, Fill, Grid, Save, Delete, Start };
+    enum class CRow { Course, Laps, Gearbox, CatchUp, Order, Vehicles, Qualifying, Opponents, Place, SkillAll, Fill, Grid, Save, Delete, Start };
     struct CRowAt {
         CRow kind;
         int grid; // Grid: the lineup's row
@@ -682,7 +685,7 @@ private:
     static constexpr float kButtonY = 316, kButtonH = 22, kLineH = 26, kGridBottom = kButtonY - 4;
     enum PointerList { kListRow, kListBack, kListForward, kListLineup };
 
-    std::vector<CRow> left_rows() const { return {CRow::Course, CRow::Laps, CRow::Gearbox, CRow::CatchUp, CRow::Order, CRow::Vehicles}; }
+    std::vector<CRow> left_rows() const { return {CRow::Course, CRow::Laps, CRow::Gearbox, CRow::CatchUp, CRow::Order, CRow::Vehicles, CRow::Qualifying}; }
     std::vector<CRow> right_rows() {
         if (field_size(custom_.course) <= 1) return {CRow::Opponents};
         return {CRow::Opponents, CRow::Place, CRow::SkillAll, CRow::Fill};
@@ -753,6 +756,7 @@ private:
         case CRow::Order: return kGridOrderNames[int(custom_.order)];
         case CRow::CatchUp: return kCatchUpNames[std::clamp(custom_.catch_up, 0, 2)];
         case CRow::Vehicles: return kOpponentCarNames[std::clamp(custom_.opponent_cars, 0, 2)];
+        case CRow::Qualifying: return field_size(custom_.course) <= 1 ? std::string("Off (one car)") : custom_.qualifying ? "On" : "Off";
         case CRow::Opponents: return field_size(custom_.course) <= 1 ? std::string("None on this course") : std::to_string(custom_.opponents.size());
         case CRow::Place: return place_name((custom_.place < 0 ? cars - 1 : std::min(custom_.place, cars - 1)) + 1) + " of " + std::to_string(cars);
         case CRow::SkillAll: return custom_.opponents.empty() ? std::string("-") : skills_same() ? std::string(kSkills[custom_.skill(0)].name) : std::string("Mixed");
@@ -767,6 +771,7 @@ private:
         case CRow::Order: return "Grid order";
         case CRow::CatchUp: return "Catch-up";
         case CRow::Vehicles: return "Opponents' cars";
+        case CRow::Qualifying: return "Qualifying";
         case CRow::Opponents: return "Opponents";
         case CRow::Place: return "Your place";
         case CRow::SkillAll: return "Skill for all";
@@ -781,6 +786,7 @@ private:
         case CRow::Grid: return lineup_[size_t(r.grid)] < 0 ? "{Cross}: your car" : "{Left/Right}: skill  {Cross}: its car";
         case CRow::Save: return "{Cross}: keep it under a name";
         case CRow::Delete: return delete_armed_ ? "{Cross}: delete it" : "{Cross}: delete this saved race";
+        case CRow::Qualifying: return "{Left/Right}: change  (a free practice of the field first; the pause's Exit ends it)";
         case CRow::Start: return custom_.order == GridOrder::Random ? "{Cross}: start (the grid drawn now)" : "{Cross}: start the race";
         default: return "{Left/Right}: change";
         }
@@ -807,6 +813,7 @@ private:
         case CRow::Order: custom_.order = GridOrder((int(custom_.order) + step + 4) % 4); break;
         case CRow::CatchUp: custom_.catch_up = (custom_.catch_up + step + 3) % 3; break;
         case CRow::Vehicles: set_opponent_cars((custom_.opponent_cars + step + 3) % 3); break;
+        case CRow::Qualifying: custom_.qualifying = !custom_.qualifying; break;
         case CRow::Opponents: {
             if (most <= 0) return;
             const int n = std::clamp(int(custom_.opponents.size()) + d, 1, most);
@@ -1149,6 +1156,7 @@ private:
             custom_.place = std::min(custom_.place, n);
             s.grid_slots = custom_.grid_slots(ranked_opponents(n));
             s.boost = std::clamp(custom_.catch_up, 0, 2);
+            s.qualifying = custom_.qualifying && n > 0;
             s.skills.assign(size_t(n) + 1, {100, 100, 100});
             for (int i = 1; i <= n; ++i) {
                 const Skill& k = kSkills[custom_.skill(size_t(i - 1))];
@@ -1503,6 +1511,7 @@ private:
             else if (k == "place") custom_.place = std::atoi(v.c_str()) - 1;
             else if (k == "order") custom_.order = grid_order_of(v);
             else if (k == "catchup") custom_.catch_up = catch_up_of(v);
+            else if (k == "qualify") custom_.qualifying = v != "0" && v != "off";
             else if (k == "ocars") ocars = opponent_cars_of(v);
             else if (k == "race") {
                 for (const CustomRace& c : saved_)
