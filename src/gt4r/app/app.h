@@ -497,6 +497,8 @@ struct RaceStart {
     // Ours (the custom race): each opponent's tire kind (0 .. 10, by the opponent's number; -1 the race's choice), when the
     // opponents do not all take the race's (Arcade's single race puts its one choice on every car).
     std::vector<int> opponent_tires;
+    // Ours (the custom race): the time of day's hour at the start (-1 the course's own) and the clock's speed (race/time_of_day.h).
+    float tod_hour = -1, tod_speed = 0;
 };
 std::unique_ptr<Screen> make_race_screen(App& app, const RaceStart& start);
 // The photo shoot the menus ask for (the sequence "photo_shoot"): the location and the car of the running menus' request; it runs the

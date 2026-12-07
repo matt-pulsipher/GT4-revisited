@@ -265,6 +265,10 @@ RaceWorld::RaceWorld(App& app, const WorldSetup& setup) : app_(app), setup_(setu
     {
         const ByteSpan env = course::CourseFile::parse(*course).section(*course, course::kSlotEnv);
         night_ = env.size() >= 0x14 && (rd32(env, 0x10) & 0x8000) != 0;
+        // Ours: the time of day on a daytime course; the cars lit when the clock moves or stands in the dark.
+        tod_on_ = setup.tod_hour >= 0 && !night_ && !(app.db() && app.db()->prologue());
+        tod_lamps_ = tod_on_ && (setup.tod_speed > 0 || race::time_look(setup.tod_hour).lamps > 0);
+        if (tod_on_) LOG_INFO("Drive: time of day %.2f h, the clock x%.0f%s", double(setup.tod_hour), double(setup.tod_speed), tod_lamps_ ? ", the cars' lamps lit" : "");
         // The cars' reflection passes are weighted by the course's factors (0x397CE0 sets the draw's: C0 = +0x34,
         // C1 = +0x34 x +0x30).
         if (env.size() >= 0x38) {
@@ -312,10 +316,10 @@ RaceWorld::RaceWorld(App& app, const WorldSetup& setup) : app_(app), setup_(setu
         wheel = race::mod_car_wheel(*app.db(), entry->label, wheel);
         // The car's lamp level (RaceBase::vf38 0x3882F8, through RaceCarModel::vf43): the course's night flag, but the pace car
         // (the program's name for it, 0x68D018) always lit: its glows and lit lenses in a daytime race too.
-        const int lamp_level = night_ || entry->label == kPaceCar ? 1 : 0;
+        const int lamp_level = night_ || tod_lamps_ || entry->label == kPaceCar ? 1 : 0;
         // A mod car's body (race/mod_car_body.h): stretched, or one of its own (the time of day's: night or day).
         std::shared_ptr<const race::ModCarBody> mod_body;
-        if (std::optional<race::ModCarBody> b = race::mod_car_body(*app.db(), entry->label, false, night_ ? 2 : 0, e.paint))
+        if (std::optional<race::ModCarBody> b = race::mod_car_body(*app.db(), entry->label, false, night_ || tod_lamps_ ? 2 : 0, e.paint))
             mod_body = std::make_shared<const race::ModCarBody>(std::move(*b));
         const bool open = !app.db()->prologue() && race::open_body(race::open_top_kind(*app.db(), entry->label), setup.entries.size(), dirt_course, setup.split_screen) &&
                           app.vfs()->exists("car/open/" + entry->model);
@@ -433,7 +437,9 @@ RaceWorld::RaceWorld(App& app, const WorldSetup& setup) : app_(app), setup_(setu
                 sh.shear = RVec{std::sin(az), 0, std::cos(az)} * (env.shadow_len * std::cos(el));
                 sh.headlamps = night_ ? env.headlamp_pool : 0.0f;
                 visual->set_shadow(sh);
-            }
+                if (tod_on_) tod_cars_.push_back({visual.get(), true, sh});
+            } else if (tod_on_)
+                tod_cars_.push_back({visual.get(), false, {}});
         }
         visual->set_road(&course_->road());
         car_visuals_.push_back(visual.get());
@@ -521,6 +527,43 @@ RaceWorld::RaceWorld(App& app, const WorldSetup& setup) : app_(app), setup_(setu
     if (setup.reflection && !course_->reflection_course().empty()) m.wet.load(gpu, *app.vfs(), course_->reflection_course(), env0, !(app.db() && app.db()->prologue()));
     if (setup.smoke) m.smoke.load(gpu, env0, course_->section(course::kSlotSmoke));
     LOG_INFO("Drive: %zu lamps, %zu billboards, sun %s", m.lamps.count(), m.billboards.count(), m.sun.params().enabled ? "on" : "off");
+    if (env0.size() >= 0x17A4) {
+        float v[4];
+        std::memcpy(v, env0.data() + 0x1794, 16);
+        const gt3r::race::SunParams& e = course_->env();
+        LOG_INFO("Drive: the course's light: night %d, lamps %.3f / %.3f / %.3f (factor %.3f), headlamp pool %.3f, grade %d (%.3f %.3f %.3f, black %.3f, white %.3f, saturation %.3f), shadow alpha %.3f",
+                 int(night_), double(v[0]), double(v[1]), double(v[2]), double(v[3]), double(e.headlamp_pool), int(e.grade), double(e.grade_g[0]), double(e.grade_g[1]),
+                 double(e.grade_g[2]), double(e.grade_black), double(e.grade_white), double(e.saturation), double(e.shadow_alpha));
+    }
+}
+
+float RaceWorld::clock_hour() const {
+    return race::clock_hour(setup_.tod_hour, setup_.tod_speed, session_ ? session_->time() : 0.0);
+}
+
+std::optional<race::TimeLook> RaceWorld::time_look() const {
+    if (!tod_on_) return std::nullopt;
+    return race::time_look(clock_hour());
+}
+
+// The cars' lamps and shadows by the time's look: the lamps as Special Stage Route 5 has them at night (its Env0: lights 1, brake
+// and tail 0.6, the headlamps' light 0.75) times the look's, the shadow's alpha times its. Given again only when the look has
+// moved a step (a new shadow builds the car's shadow model again).
+// The headlamps' own light on the road (a strip at the bumper) as Special Stage Route 5 has it.
+constexpr float kTodHeadlamps = 0.75f;
+
+void RaceWorld::apply_time_look(const race::TimeLook& l) {
+    const int level = int(std::lround(l.lamps * 40)) * 100 + int(std::lround(l.shadow * 40));
+    if (level == tod_level_) return;
+    tod_level_ = level;
+    for (TodCar& c : tod_cars_) {
+        if (tod_lamps_) c.visual->set_lamp_strengths(l.lamps, 0.6f * l.lamps, 0.6f * l.lamps);
+        if (!c.has_shadow) continue;
+        race::CarVisual::Shadow sh = c.shadow;
+        sh.alpha = c.shadow.alpha * l.shadow;
+        sh.headlamps = tod_lamps_ ? kTodHeadlamps * l.lamps : 0.0f;
+        c.visual->set_shadow(sh);
+    }
 }
 
 RaceWorld::~RaceWorld() {
@@ -1836,6 +1879,8 @@ void RaceWorld::render_eyes(Ui& ui, std::span<const race::CarState> cars, const 
 }
 
 RaceWorld::Scene RaceWorld::collect(std::span<const race::CarState> cars, const race::ViewPose& pose, size_t focus, int hidden, int half, float aspect, float lines) {
+    // The time of day's lamps and shadows first: a new shadow replaces the car's shadow model, which the items below then hold.
+    if (const std::optional<race::TimeLook> tod = time_look()) apply_time_look(*tod);
     Impl& m = *impl_;
     Scene s;
     const bool split = half >= 0, first_view = half <= 0;
@@ -1861,7 +1906,7 @@ RaceWorld::Scene RaceWorld::collect(std::span<const race::CarState> cars, const 
     // The view's axes in course space (the rows of the view matrix's turn).
     const RVec cam_right{pose.view.at(0, 0), pose.view.at(0, 1), pose.view.at(0, 2)}, cam_up{pose.view.at(1, 0), pose.view.at(1, 1), pose.view.at(1, 2)};
     course_->add_items(m.items, pose.eye, lists, &v.fade);
-    if (m.sun_disc.active()) {
+    if (m.sun_disc.active() && !(tod_on_ && !time_look()->sun)) {
         // The sun's disc right after the sky (the first item), before the backdrop. GT4 draws it as the shared engine's routine does
         // (fn_00398650 -> 0x4986D8: the sun's RGB x gain / 2, added at As / 128) into the frame that is then multiplied by the
         // picture's scale (Env0 +0x38, docs/formats/course.md "The picture's scale"): once where the engine multiplies the picture;
@@ -2016,7 +2061,8 @@ void RaceWorld::draw_view(Ui& ui, render::View3D& view3d, const SDL_FRect& rect,
     // lamps' glows.
     m.overlay.clear();
     m.overlay.rect = rect;
-    m.sun.add(m.overlay, rect, pose.view, frustum, sun_visibility(*course_, m.sun.params(), pose.eye, pose.fovy()));
+    const std::optional<race::TimeLook> tod = time_look(); // (given the cars in collect, before their items were taken)
+    if (!tod || tod->sun) m.sun.add(m.overlay, rect, pose.view, frustum, sun_visibility(*course_, m.sun.params(), pose.eye, pose.fovy()));
     const gt3r::race::Occluder& occluder = course_->occluder();
     const size_t n = cars_hidden_ ? 0 : std::min(cars.size(), car_visuals_.size());
     // What hides a glow: the scenery and the cars this view draws (their bodies, each in its own frame), as the original's

@@ -197,6 +197,7 @@ struct Setup {
     std::string entries_file; // `entries=<path>`: the entries' equipment records and grid places from a file (a captured race's)
     int demo_skip = 0;       // its steps run unseen first (`skip`)
     bool solo = false;       // a run alone (a recorded free run's)
+    float tod_hour = -1, tod_speed = 0; // ours: `tod=<hour>`, `tod_speed=<x>`: the time of day (RaceStart::tod_hour)
     std::vector<int> opponent_tires; // ours: each opponent's tire kind (RaceStart::opponent_tires)
     int boost = 0, lan_wear = -1; // ours: the custom race's catch-up and tire wear (RaceStart::boost, ::lan_wear)
     std::array<u8, 3> skill{}; // `skill=<arcs>:<braking>:<throttle>`: every opponent's skill percents (sim::ai::Pace::skill_*)
@@ -317,6 +318,8 @@ Setup setup_from_env() {
         else if (k == "replay_file") s.replay_file = v;
         else if (k == "entries") s.entries_file = v;
         else if (k == "save") s.save_replay = std::atoi(v.c_str());
+        else if (k == "tod") s.tod_hour = std::strtof(v.c_str(), nullptr);
+        else if (k == "tod_speed") s.tod_speed = std::strtof(v.c_str(), nullptr);
         else if (k == "skill") {
             const std::vector<std::string_view> p = gt3r::split(v, ':');
             for (size_t j = 0; j < 3 && j < p.size(); ++j) s.skill[j] = u8(std::clamp(std::atoi(std::string(p[j]).c_str()), 1, 200));
@@ -813,6 +816,7 @@ public:
                 ws.pace.skill_corner[i] = setup.skill[0], ws.pace.skill_brake[i] = setup.skill[1], ws.pace.skill_throttle[i] = setup.skill[2];
         if (setup.online) ws.lan_wear = setup.online->rules.tire_wear ? 1 : 0, ws.lan_boost = setup.online->rules.boost;
         else ws.lan_wear = setup.lan_wear, ws.lan_boost = setup.boost;
+        ws.tod_hour = setup.tod_hour, ws.tod_speed = setup.tod_speed;
         ws.bspec_book = setup.bspec_book, ws.bspec_course_marks = setup.bspec_course_marks, ws.bspec_course_known = setup.bspec_course_known;
         ws.bspec_info = setup.bspec_info;
         ws.event_row = setup.event_row;
@@ -2793,6 +2797,13 @@ public:
             grade = picture_settings(replaying_ || watched_).grade();
             if (const gt3r::race::SunParams& env = world_->course().env(); env.has_env && env.grade)
                 grade = race::correction_grade(env.grade_g.data(), env.grade_black, env.grade_white, env.saturation, 235), grade.on = true;
+            else if (const std::optional<race::TimeLook> tod = world_->time_look()) {
+                // Ours: the time of day's look on the screen settings' correction.
+                const race::PictureSettings::Correction c = picture_settings(replaying_ || watched_).correction();
+                float g[3];
+                for (int k = 0; k < 3; ++k) g[k] = c.gamma[k] * tod->gamma[size_t(k)];
+                grade = race::correction_grade(g, 0, c.contrast * tod->white, c.saturation * tod->saturation, 255), grade.on = true;
+            }
         }
         world_->set_grade(dive ? dive_.grade(grade) : grade);
         world_->set_trail(dive && effect_settings_.trail ? std::min(dive_.trail(), 0.8f) : 0.0f);
@@ -3908,6 +3919,7 @@ public:
                         setup_.pace.skill_throttle[i] = chosen->skills[i][2];
                     }
                 setup_.boost = chosen->boost, setup_.lan_wear = chosen->lan_wear, setup_.opponent_tires = chosen->opponent_tires;
+                setup_.tod_hour = chosen->tod_hour, setup_.tod_speed = chosen->tod_speed;
                 arcade_tires(app, setup_, q);
                 if (sequence_ == "single_race") apply_arcade_options(setup_);
                 if (sequence_ == "photo_develop") develop_setup();

@@ -180,8 +180,10 @@ Bytes WorldRecord::encode() const {
     w.u32v(u32(end.size()));
     for (const race::Vec3& v : end) put_vec(w, v);
     w.u32v(u32(log.size())), w.bytes(log);
-    // (after the log, ours: the opponents' skill when any car has one; a record without it reads as none)
+    // (after the log, ours, each behind its tag: 1 the opponents' skill when any car has one, 2 the time of day; a record
+    // without them reads as none)
     if (setup.pace.has_skill()) w.u8v(1), w.bytes(setup.pace.skill_corner), w.bytes(setup.pace.skill_brake), w.bytes(setup.pace.skill_throttle);
+    if (setup.tod_hour >= 0) w.u8v(2), w.f(setup.tod_hour), w.f(setup.tod_speed);
     ByteWriter out;
     for (const char* c = kMagic; *c; ++c) out.u8v(u8(*c));
     out.u32v(kVersion);
@@ -227,11 +229,18 @@ WorldRecord WorldRecord::decode(ByteSpan b) {
     const u32 log = r.u32v();
     const ByteSpan lb = r.bytes(log);
     w.log.assign(lb.begin(), lb.end());
-    if (!r.done() && r.u8v() == 1)
-        for (std::array<u8, 32>* a : {&w.setup.pace.skill_corner, &w.setup.pace.skill_brake, &w.setup.pace.skill_throttle}) {
-            const ByteSpan s = r.bytes(a->size());
-            std::copy(s.begin(), s.end(), a->begin());
-        }
+    while (!r.done()) {
+        const u8 tag = r.u8v();
+        if (tag == 1)
+            for (std::array<u8, 32>* a : {&w.setup.pace.skill_corner, &w.setup.pace.skill_brake, &w.setup.pace.skill_throttle}) {
+                const ByteSpan s = r.bytes(a->size());
+                std::copy(s.begin(), s.end(), a->begin());
+            }
+        else if (tag == 2)
+            w.setup.tod_hour = r.f(), w.setup.tod_speed = r.f();
+        else
+            break; // (a later version's)
+    }
     return w;
 }
 

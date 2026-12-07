@@ -16,7 +16,7 @@ class App;
 class PiecePictures {
 public:
     ~PiecePictures();
-    // The picture fitted inside `box` (its proportions kept, centred); false when the disc has none (nothing drawn).
+    // The picture fitted inside `box` (its proportions kept, centered); false when the disc has none (nothing drawn).
     // `aspect`: the proportions it is shown at (width over height; 0 its texels'): the menus show car_pict 4:3 whatever its texels.
     bool draw(App& app, const std::string& folder, const std::string& name, const SDL_FRect& box, float aspect = 0, float opacity = 1);
     // Whether the disc has it (read if it is not yet).
