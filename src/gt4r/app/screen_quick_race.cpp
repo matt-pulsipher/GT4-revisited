@@ -319,7 +319,10 @@ public:
             return;
         }
         if (std::exchange(script_cars_, false)) {
-            app.push(make_car_picker(app, cars_, {"QUICK RACE: YOUR CAR", car_}, [this](const PickedCar& c) { car_ = c, keep(); }));
+            CarPickerOptions o;
+            o.title = "QUICK RACE: YOUR CAR", o.now = car_;
+            with_classes(o);
+            app.push(make_car_picker(app, cars_, o, [this](const PickedCar& c) { car_ = c, keep(); }));
             return;
         }
         if (script_custom_start_) {
@@ -607,6 +610,7 @@ private:
                 CarPickerOptions o;
                 o.title = "QUICK RACE: YOUR CAR", o.now = car_;
                 if (prologue_) o.allowed = [this](const CarCatalog::Car& c) { return prologue_races_.count(c.label) > 0; }; // (its arcade's cars)
+                with_classes(o);
                 app_.push(make_car_picker(app_, cars_, o, [this](const PickedCar& c) { car_ = c, keep(); }));
             };
         });
@@ -1136,6 +1140,7 @@ private:
         CarPickerOptions o;
         o.title = who < 0 ? std::string("CUSTOM RACE: YOUR CAR") : "CUSTOM RACE: OPPONENT " + std::to_string(who + 1);
         o.now = who < 0 ? custom_.car : custom_.opponents[size_t(who)];
+        with_classes(o);
         app_.push(make_car_picker(app_, cars_, o, [this, who](const PickedCar& c) {
             if (who < 0) {
                 custom_.car = c;
@@ -1357,6 +1362,18 @@ private:
         LOG_INFO("Quick race: opponents' cars of %s's class (evaluation %.3f): %zu cars", custom_.car.label.c_str(), double(evaluation(custom_.car.label)), pool.size());
     }
 
+    // The car picker's classes (ours): road cars in five bands of their evaluation as sold (Class S .. D, about a fifth of
+    // the road cars each on the US disc), race cars (racing tires) in three. Prologue's picker keeps its plain list.
+    void with_classes(CarPickerOptions& o) {
+        if (prologue_) return;
+        o.class_order = {"Class S", "Class A", "Class B", "Class C", "Class D", "Race cars A", "Race cars B", "Race cars C"};
+        o.car_class = [this](const CarCatalog::Car& c) -> std::string {
+            const float e = evaluation(c.label);
+            if (e <= 0.05f) return "";
+            if (race_tires(c.label)) return e >= 0.75f ? "Race cars A" : e >= 0.62f ? "Race cars B" : "Race cars C";
+            return e >= 0.57f ? "Class S" : e >= 0.52f ? "Class A" : e >= 0.48f ? "Class B" : e >= 0.44f ? "Class C" : "Class D";
+        };
+    }
     // A car's evaluation as sold (the showroom's, P +0xFE0: what Arcade picks opponents by); 0 when it cannot be built.
     float evaluation(const std::string& label) {
         if (const auto it = evaluations_.find(label); it != evaluations_.end()) return it->second;

@@ -61,7 +61,8 @@ language, and the options' Language changes it.
 7. *Quick race* races any event of the game with any car, with nothing to unlock and nothing saved to your game: every race
    of Gran Turismo mode's event lists (a championship's races one at a time), the license tests (the test, or a free run on
    its course), the missions, and Arcade's single race on any course with Arcade's difficulty and laps. Choose the event,
-   then the car (by maker or every car by name) and its color, the gearbox, and Start: the race runs with the game's own
+   then the car (by class, by maker, or every car by name: Class S, A, B, C and D are the road cars by their rating as sold in the
+   game's showroom, each about a fifth of them, Race cars A, B and C the cars on racing tires the same way) and its color, the gearbox, and Start: the race runs with the game's own
    pages before and after it, and Exit there comes back to Quick race. The event's entry rules are not asked for, and every
    license is held (an event that asks for one offers A-spec). The last
    choices are kept (`config.ini` `[quickrace]`). On Prologue, Quick race is its arcade's single race on any of its courses
