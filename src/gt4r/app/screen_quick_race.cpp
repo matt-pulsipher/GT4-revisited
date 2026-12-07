@@ -158,6 +158,19 @@ int opponent_cars_of(const std::string& t) {
         if (t == kOpponentCarKeys[i] || t == std::to_string(i)) return i;
     return 0;
 }
+// The tires (ours, as Arcade's setting page offers them: its SettingPopup's tire_type_N, the race's tire kind N): -1 Arcade's
+// own choice for the player's car (Sports: Medium on a road car, Racing: Hard on a race car); dirt and snow courses put their
+// own kinds on every car.
+constexpr std::pair<int, const char*> kTireKinds[] = {{-1, "Arcade's choice"}, {1, "Comfort"}, {3, "Sports: Hard"}, {4, "Sports: Medium"},
+                                                      {5, "Sports: Soft"}, {6, "Racing: Super Hard"}, {7, "Racing: Hard"}, {8, "Racing: Medium"},
+                                                      {9, "Racing: Soft"}, {10, "Racing: Super Soft"}};
+const char* tire_name(int kind) {
+    for (const auto& [k, n] : kTireKinds)
+        if (k == kind) return n;
+    return "Arcade's choice";
+}
+// The tire wear: Gran Turismo 4's online races' (net::lan_wear: 0x354F30's settings 1 and 2) or none.
+constexpr const char* kWearNames[] = {"Off", "On", "Heavy"};
 constexpr int kDefaultSkill = 3;
 int skill_of(const std::string& t) { // a number (0 Beginner .. 4 Expert) or a name; "" the default
     if (t.empty()) return kDefaultSkill;
@@ -178,6 +191,9 @@ struct CustomRace {
     int catch_up = 0; // kCatchUpNames
     int opponent_cars = 0; // kOpponentCarNames
     bool qualifying = false; // a Free Qualify before the race (the grid by best laps)
+    int tire = -1;           // the player's tire kind (kTireKinds; -1 Arcade's choice)
+    bool own_tires = false;  // each opponent its own kind (road cars Sports: Medium, race cars Racing: Hard), else the player's
+    int wear = 0;            // kWearNames
     PickedCar car;
     std::vector<PickedCar> opponents;
     std::vector<int> skills; // by the opponent's number (kSkills; past its end: kDefaultSkill)
@@ -211,6 +227,9 @@ struct CustomRace {
         catch_up = catch_up_of(get("catch_up"));
         opponent_cars = opponent_cars_of(get("opponent_cars"));
         qualifying = get("qualifying") == "on";
+        tire = get("tires").empty() || get("tires") == "arcade" ? -1 : std::clamp(std::atoi(get("tires").c_str()), 0, 10);
+        own_tires = get("opponent_tires") == "own";
+        wear = get("tire_wear") == "heavy" ? 2 : get("tire_wear") == "on" ? 1 : 0;
         car = parse(get("car"));
         opponents.clear(), skills.clear();
         const int n = std::clamp(std::atoi(get("opponents").c_str()), 0, 63);
@@ -225,6 +244,9 @@ struct CustomRace {
         cfg.set(section, "catch_up", kCatchUpKeys[std::clamp(catch_up, 0, 2)]);
         cfg.set(section, "opponent_cars", kOpponentCarKeys[std::clamp(opponent_cars, 0, 2)]);
         cfg.set(section, "qualifying", qualifying ? "on" : "off");
+        cfg.set(section, "tires", tire < 0 ? std::string("arcade") : std::to_string(tire));
+        cfg.set(section, "opponent_tires", own_tires ? "own" : "same");
+        cfg.set(section, "tire_wear", wear == 2 ? "heavy" : wear == 1 ? "on" : "off");
         cfg.set(section, "opponents", std::to_string(opponents.size()));
         for (size_t k = 0; k < opponents.size(); ++k)
             cfg.set(section, "opponent" + std::to_string(k + 1), opponents[k].label + ":" + std::to_string(opponents[k].paint) + ":" + std::to_string(skill(k)));
@@ -348,6 +370,12 @@ public:
             if (typing_) y += 8, line("Type a name, then Enter.", colors::kAccent), line(typed_text_ + "_", colors::kText);
         } else if (p.kind == Page::Top)
             line("Any event of the game with any car. Nothing is unlocked and nothing is saved to your game.", colors::kDim);
+        if (p.kind == Page::Tires) {
+            line("Tires", colors::kText);
+            line("Arcade puts one kind on every car: the one chosen for yours. \"Each its own kind\" puts Sports: Medium on the road cars and Racing: Hard on the race cars among the opponents.", colors::kDim);
+            y += 6;
+            line("Tire wear is Gran Turismo 4's own: On as its Gran Turismo mode races and online races have it, Heavy as its online races' second setting. New tires take about 15 km to reach their full grip; they lose it only in long races, sooner on Heavy. Dirt and snow courses take their own tires.", colors::kDim);
+        }
         if (p.kind == Page::Setup) {
             line("The event's entry rules are not asked for. The results are not kept in your game.", colors::kDim);
         }
@@ -358,7 +386,7 @@ public:
 
 private:
     struct Page {
-        enum Kind { Top, List, Setup, Custom, Courses } kind = Top;
+        enum Kind { Top, List, Setup, Custom, Courses, Tires } kind = Top;
         size_t category = 0;
         PageRows rows;
     };
@@ -484,6 +512,7 @@ private:
         if (p.kind == Page::Setup && event_ >= 0) return events_[size_t(event_)].name;
         if (p.kind == Page::Custom) return custom_.name.empty() ? std::string("Custom race") : "Custom race: " + custom_.name;
         if (p.kind == Page::Courses) return "Custom race: the course";
+        if (p.kind == Page::Tires) return "Custom race: the tires";
         return "Choose an event";
     }
     const QuickEvent* shown_event(const Page& p) const {
@@ -545,6 +574,14 @@ private:
             return;
         }
         if (p.kind == Page::Custom) return; // (a page of its own: render_custom)
+        if (p.kind == Page::Tires) {
+            std::vector<std::pair<std::string, std::string>> kinds;
+            for (const auto& [k, n] : kTireKinds) kinds.push_back({std::to_string(k), n});
+            r.pick("Your tires", kinds, std::to_string(custom_.tire), [this](const std::string& v) { custom_.tire = std::atoi(v.c_str()), keep_custom(); });
+            r.choice("Opponents' tires", {"The same as yours", "Each its own kind"}, custom_.own_tires ? 1 : 0, [this](size_t i) { custom_.own_tires = i == 1, keep_custom(); });
+            r.choice("Tire wear", {kWearNames, kWearNames + 3}, size_t(std::clamp(custom_.wear, 0, 2)), [this](size_t i) { custom_.wear = int(i), keep_custom(); });
+            return;
+        }
         // The setup.
         if (event_ < 0) return;
         const QuickEvent& e = events_[size_t(event_)];
@@ -675,7 +712,7 @@ private:
     // (each car's picture, name and color, and its driver's skill) at the right; Save, Delete and Start along the bottom. The
     // pad's Up and Down go through every row in that order, Left and Right change the row's value (on the buttons: the next
     // button), Cross presses it.
-    enum class CRow { Course, Laps, Gearbox, CatchUp, Order, Vehicles, Qualifying, Opponents, Place, SkillAll, Fill, Grid, Save, Delete, Start };
+    enum class CRow { Course, Laps, Gearbox, CatchUp, Order, Vehicles, Qualifying, Tires, Opponents, Place, SkillAll, Fill, Grid, Save, Delete, Start };
     struct CRowAt {
         CRow kind;
         int grid; // Grid: the lineup's row
@@ -685,7 +722,7 @@ private:
     static constexpr float kButtonY = 316, kButtonH = 22, kLineH = 26, kGridBottom = kButtonY - 4;
     enum PointerList { kListRow, kListBack, kListForward, kListLineup };
 
-    std::vector<CRow> left_rows() const { return {CRow::Course, CRow::Laps, CRow::Gearbox, CRow::CatchUp, CRow::Order, CRow::Vehicles, CRow::Qualifying}; }
+    std::vector<CRow> left_rows() const { return {CRow::Course, CRow::Laps, CRow::Gearbox, CRow::CatchUp, CRow::Order, CRow::Vehicles, CRow::Qualifying, CRow::Tires}; }
     std::vector<CRow> right_rows() {
         if (field_size(custom_.course) <= 1) return {CRow::Opponents};
         return {CRow::Opponents, CRow::Place, CRow::SkillAll, CRow::Fill};
@@ -756,6 +793,7 @@ private:
         case CRow::Order: return kGridOrderNames[int(custom_.order)];
         case CRow::CatchUp: return kCatchUpNames[std::clamp(custom_.catch_up, 0, 2)];
         case CRow::Vehicles: return kOpponentCarNames[std::clamp(custom_.opponent_cars, 0, 2)];
+        case CRow::Tires: return std::string(tire_name(custom_.tire)) + (custom_.wear ? std::string(", wear ") + kWearNames[std::clamp(custom_.wear, 0, 2)] : std::string());
         case CRow::Qualifying: return field_size(custom_.course) <= 1 ? std::string("Off (one car)") : custom_.qualifying ? "On" : "Off";
         case CRow::Opponents: return field_size(custom_.course) <= 1 ? std::string("None on this course") : std::to_string(custom_.opponents.size());
         case CRow::Place: return place_name((custom_.place < 0 ? cars - 1 : std::min(custom_.place, cars - 1)) + 1) + " of " + std::to_string(cars);
@@ -772,6 +810,7 @@ private:
         case CRow::CatchUp: return "Catch-up";
         case CRow::Vehicles: return "Opponents' cars";
         case CRow::Qualifying: return "Qualifying";
+        case CRow::Tires: return "Tires";
         case CRow::Opponents: return "Opponents";
         case CRow::Place: return "Your place";
         case CRow::SkillAll: return "Skill for all";
@@ -786,6 +825,7 @@ private:
         case CRow::Grid: return lineup_[size_t(r.grid)] < 0 ? "{Cross}: your car" : "{Left/Right}: skill  {Cross}: its car";
         case CRow::Save: return "{Cross}: keep it under a name";
         case CRow::Delete: return delete_armed_ ? "{Cross}: delete it" : "{Cross}: delete this saved race";
+        case CRow::Tires: return "{Cross}: the tires and their wear";
         case CRow::Qualifying: return "{Left/Right}: change  (a free practice of the field first; the pause's Exit ends it)";
         case CRow::Start: return custom_.order == GridOrder::Random ? "{Cross}: start (the grid drawn now)" : "{Cross}: start the race";
         default: return "{Left/Right}: change";
@@ -814,6 +854,7 @@ private:
         case CRow::CatchUp: custom_.catch_up = (custom_.catch_up + step + 3) % 3; break;
         case CRow::Vehicles: set_opponent_cars((custom_.opponent_cars + step + 3) % 3); break;
         case CRow::Qualifying: custom_.qualifying = !custom_.qualifying; break;
+        case CRow::Tires: return custom_press(rows, at);
         case CRow::Opponents: {
             if (most <= 0) return;
             const int n = std::clamp(int(custom_.opponents.size()) + d, 1, most);
@@ -875,6 +916,7 @@ private:
             return;
         }
         case CRow::Save: go_ = [this] { ask_name(); }; return;
+        case CRow::Tires: go_ = [this] { pages_.push_back({Page::Tires}); }; return;
         case CRow::Delete:
             if (!delete_armed_) {
                 delete_armed_ = true;
@@ -980,7 +1022,7 @@ private:
             const std::string label = custom_label(r.kind);
             if (!label.empty()) ui.text(b.x + 6, b.y + (b.h - 1 - Ui::kChar) / 2, label, f ? colors::kAccent : colors::kText);
             const float vx = label.empty() ? b.x + 2 : b.x + (r.r.x >= kRightX ? 130 : 92);
-            const bool steps = !(r.kind == CRow::Opponents && field <= 1);
+            const bool steps = !(r.kind == CRow::Opponents && field <= 1) && r.kind != CRow::Tires; // (Tires: a page of its own)
             value_arrows(ui, {vx, b.y + 1, b.right() - vx - 2, b.h - 3}, custom_value(r.kind), f, int(i), steps);
         }
         if (const float content = lineup_content(); content > kGridBottom - top)
@@ -1146,7 +1188,7 @@ private:
             const Value type = call(vm, "main::menu::MCourseData::GetType", {Value::string(custom_.course)});
             const bool loose = type.as_string() == "dirt" || type.as_string() == "snow";
             const bool normal = call(vm, "main::menu::MCarData::IsTireNormal", {Value::string(custom_.car.label)}).truthy();
-            q.tire = loose ? 11 : normal ? 4 : 1 + 6;
+            q.tire = loose ? 11 : custom_.tire >= 0 ? custom_.tire : normal ? 4 : 1 + 6;
             g.major_menu_project = "arcade", g.next_sequence = "single_race", g.next_menu_project = "arcade";
             g.options["automatic_gear"] = s32(manual_ ? 0 : 1);
             menu::start_quick_work(*rt, q);
@@ -1157,6 +1199,10 @@ private:
             s.grid_slots = custom_.grid_slots(ranked_opponents(n));
             s.boost = std::clamp(custom_.catch_up, 0, 2);
             s.qualifying = custom_.qualifying && n > 0;
+            s.lan_wear = custom_.wear > 0 ? custom_.wear : -1;
+            if (custom_.own_tires && !loose)
+                for (int i = 1; i <= n; ++i) s.opponent_tires.push_back(race_tires(custom_.opponents[size_t(i - 1)].label) ? 7 : 4);
+            LOG_INFO("Quick race: tires %s (kind %d), the opponents' %s, wear %s", tire_name(custom_.tire), q.tire, custom_.own_tires ? "their own" : "the same", kWearNames[std::clamp(custom_.wear, 0, 2)]);
             s.skills.assign(size_t(n) + 1, {100, 100, 100});
             for (int i = 1; i <= n; ++i) {
                 const Skill& k = kSkills[custom_.skill(size_t(i - 1))];
@@ -1511,6 +1557,9 @@ private:
             else if (k == "place") custom_.place = std::atoi(v.c_str()) - 1;
             else if (k == "order") custom_.order = grid_order_of(v);
             else if (k == "catchup") custom_.catch_up = catch_up_of(v);
+            else if (k == "tire") custom_.tire = v == "arcade" ? -1 : std::atoi(v.c_str());
+            else if (k == "otire") custom_.own_tires = v == "own" || v == "1";
+            else if (k == "wear") custom_.wear = std::clamp(std::atoi(v.c_str()), 0, 2);
             else if (k == "qualify") custom_.qualifying = v != "0" && v != "off";
             else if (k == "ocars") ocars = opponent_cars_of(v);
             else if (k == "race") {

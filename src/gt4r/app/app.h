@@ -494,6 +494,9 @@ struct RaceStart {
     int boost = 0, lan_wear = -1;
     // Ours (the custom race): a Free Qualify first (the field's free practice, the grid by best laps), then the race's menus.
     bool qualifying = false;
+    // Ours (the custom race): each opponent's tire kind (0 .. 10, by the opponent's number; -1 the race's choice), when the
+    // opponents do not all take the race's (Arcade's single race puts its one choice on every car).
+    std::vector<int> opponent_tires;
 };
 std::unique_ptr<Screen> make_race_screen(App& app, const RaceStart& start);
 // The photo shoot the menus ask for (the sequence "photo_shoot"): the location and the car of the running menus' request; it runs the

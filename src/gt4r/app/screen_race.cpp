@@ -197,6 +197,7 @@ struct Setup {
     std::string entries_file; // `entries=<path>`: the entries' equipment records and grid places from a file (a captured race's)
     int demo_skip = 0;       // its steps run unseen first (`skip`)
     bool solo = false;       // a run alone (a recorded free run's)
+    std::vector<int> opponent_tires; // ours: each opponent's tire kind (RaceStart::opponent_tires)
     int boost = 0, lan_wear = -1; // ours: the custom race's catch-up and tire wear (RaceStart::boost, ::lan_wear)
     std::array<u8, 3> skill{}; // `skill=<arcs>:<braking>:<throttle>`: every opponent's skill percents (sim::ai::Pace::skill_*)
     int save_replay = 0; // `save=1`: the run `replay=N` drove saved as a replay file; `save=N`: the run at its step N
@@ -580,16 +581,21 @@ void arcade_tires(App& app, Setup& setup, const menu::RaceRequest& q) {
         const std::optional<sim::CourseRow> row = sim::course_row(*sdb, setup.course);
         gt3r::Vfs* vfs = app.vfs();
         const sim::FileReader read = [vfs](const std::string& path) { return vfs->read(path); };
-        auto fit = [&](const std::string& label, std::optional<sim::Equipment>& eq) {
+        auto fit = [&](const std::string& label, std::optional<sim::Equipment>& eq, int kind) {
             sim::Equipment e;
             if (eq) e = *eq;
             else if (!sim::stock_car(*sdb, program, label, e)) return;
             else e.set_b(0x18, 0xFF); // (its paint the race's choice, as without equipment)
-            if (sim::fit_race_tires(*sdb, read, e, row ? row->kind : 0, arcade ? std::clamp(q.tire, 0, 12) : -1)) eq = e;
+            if (sim::fit_race_tires(*sdb, read, e, row ? row->kind : 0, arcade ? std::clamp(kind, 0, 12) : -1)) eq = e;
         };
-        fit(setup.car, setup.player_equipment);
+        fit(setup.car, setup.player_equipment, q.tire);
         setup.opponent_equipment.resize(setup.opponents.size());
-        for (size_t i = 0; i < setup.opponents.size(); ++i) fit(setup.opponents[i], setup.opponent_equipment[i]);
+        for (size_t i = 0; i < setup.opponents.size(); ++i) // (ours: a custom race's opponent its own kind)
+            fit(setup.opponents[i], setup.opponent_equipment[i], i < setup.opponent_tires.size() && setup.opponent_tires[i] >= 0 ? setup.opponent_tires[i] : q.tire);
+        for (size_t i = 0; i < setup.opponent_tires.size() && i < setup.opponent_equipment.size(); ++i)
+            if (setup.opponent_equipment[i])
+                LOG_INFO("Drive: the race's tires: opponent %zu %s on kinds %d and %d (%d chosen)", i + 1, setup.opponents[i].c_str(),
+                         int(sim::tire_kind(*sdb, *setup.opponent_equipment[i], 0)), int(sim::tire_kind(*sdb, *setup.opponent_equipment[i], 1)), setup.opponent_tires[i]);
         if (setup.player_equipment)
             LOG_INFO("Drive: the race's tires: kinds %d and %d on the player's car (%d chosen)", int(sim::tire_kind(*sdb, *setup.player_equipment, 0)),
                      int(sim::tire_kind(*sdb, *setup.player_equipment, 1)), arcade ? q.tire : -1);
@@ -1429,8 +1435,9 @@ public:
         if (const char* every = SDL_getenv("GT4R_RUN_LOG"); every && std::atoi(every) > 0 && ++run_steps_ % size_t(std::atoi(every)) == 0)
             for (size_t i = 0; i < world_->car_count(); ++i) {
                 const race::CarState& c = world_->cars()[i];
-                LOG_INFO("Drive: run step %zu car %zu: d %.3f at %.4f km/h (%.3f, %.3f) gear %d lap %d", run_steps_, i, double(c.course_v), double(c.speed) * 3.6, double(c.position.x), double(-c.position.z), c.gear,
-                         flow_.car(i).counter);
+                const sim::Session* ss = world_->session();
+                LOG_INFO("Drive: run step %zu car %zu: d %.3f at %.4f km/h (%.3f, %.3f) gear %d lap %d grip %.4f tread %.4f", run_steps_, i, double(c.course_v), double(c.speed) * 3.6, double(c.position.x), double(-c.position.z), c.gear,
+                         flow_.car(i).counter, ss ? double(ss->wear_grip(i, 0)) : 0.0, ss ? double(ss->tread(i, 0)) : 0.0);
             }
         // (A rolling start's clock stands until the first car takes the line: RaceFlow.)
         // A free run's hand-over, 3 s from the set-up (DynamicsConductorFreeRun::vf14).
@@ -3900,7 +3907,7 @@ public:
                         setup_.pace.skill_corner[i] = chosen->skills[i][0], setup_.pace.skill_brake[i] = chosen->skills[i][1];
                         setup_.pace.skill_throttle[i] = chosen->skills[i][2];
                     }
-                setup_.boost = chosen->boost, setup_.lan_wear = chosen->lan_wear;
+                setup_.boost = chosen->boost, setup_.lan_wear = chosen->lan_wear, setup_.opponent_tires = chosen->opponent_tires;
                 arcade_tires(app, setup_, q);
                 if (sequence_ == "single_race") apply_arcade_options(setup_);
                 if (sequence_ == "photo_develop") develop_setup();
