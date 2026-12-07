@@ -91,6 +91,14 @@ struct Pace {
     bool strip = false;
     // The course's start code's fourth digit (K +0xCBE9, 0x463AE0): not 0, no long look ahead off a standing start.
     u8 start_look = 0;
+    // Ours (a custom race's opponents' skill): per car, by its index, percents over the event's own for its arcs' speeds,
+    // its braking and its throttle share (0: 100, the event's as they are). The program has none.
+    std::array<u8, 32> skill_corner{}, skill_brake{}, skill_throttle{};
+    bool has_skill() const {
+        for (size_t i = 0; i < skill_corner.size(); ++i)
+            if (skill_corner[i] || skill_brake[i] || skill_throttle[i]) return true;
+        return false;
+    }
 };
 
 // What a driver did, for checks and tools.

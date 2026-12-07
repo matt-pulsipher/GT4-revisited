@@ -523,7 +523,14 @@ RaceWorld::RaceWorld(App& app, const WorldSetup& setup) : app_(app), setup_(setu
     LOG_INFO("Drive: %zu lamps, %zu billboards, sun %s", m.lamps.count(), m.billboards.count(), m.sun.params().enabled ? "on" : "off");
 }
 
-RaceWorld::~RaceWorld() = default;
+RaceWorld::~RaceWorld() {
+    // GT4R_RUN_LOG: what each computer driver ran into over the race (checks of the drivers' pace)
+    if (const char* e = SDL_getenv("GT4R_RUN_LOG"); e && *e && field_ && session_)
+        for (size_t i = 0; i < session_->cars().size(); ++i) {
+            const sim::ai::Incidents& n = field_->incidents(i);
+            LOG_INFO("Drive: car %zu's incidents: %d wall hits, %d car hits, %d spins, %d off the road", i, n.wall_hits, n.car_hits, n.spins, n.off_road);
+        }
+}
 
 // The cars move by the simulation; the stand-in serves when it cannot be set up for this disc,
 // course or car (and when asked for).
@@ -631,6 +638,9 @@ void RaceWorld::build_simulation() {
                     const race::CourseStart cs = race::course_start(*app_.db(), setup_.course);
                     pace.strip = cs.strip, pace.start_look = u8(std::max(0, race::start_code_digit(cs.code, 3)));
                     field_ = sim::ai::Field::open(*app_.disc(), setup_.course, *session_, computer, pace);
+                    for (size_t i = 0; i < pace.skill_corner.size() && i < setup_.entries.size(); ++i)
+                        if (pace.skill_corner[i] || pace.skill_brake[i] || pace.skill_throttle[i])
+                            LOG_INFO("Drive: car %zu's skill: arcs %d %%, braking %d %%, throttle %d %%", i, pace.skill_corner[i], pace.skill_brake[i], pace.skill_throttle[i]);
                     // B-spec: the player's car's driver takes his commands.
                     if (computer_player_) field_->set_bspec(0);
                     for (size_t i = 0; i < setup_.entries.size(); ++i)

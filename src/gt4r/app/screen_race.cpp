@@ -3,12 +3,12 @@
 //
 // GT4R_RACE="course=tsukuba,car=<label>,cars=6,view=chase,drive=auto,skip=600,paint=1,wing=p001,wheel=bbs_001w,hud=1,sim=rail"
 // sets it up without the lists, for pictures: `course` a course file's name, `car` a car's label
-// (or its model's name), `cars` how many on the grid, `view` in | chase | roof | back, `drive`
+// (or its model's name), `cars` how many on the grid (up to 32), `view` in | chase | roof | back, `drive`
 // auto (the computer drivers take the first car too; `ai=1` the same), line or line:<pace> (the simple driver along the
 // middle of the road through the pad's frames, at that share of its pace, 0.9 when not given: a run the pad's features see
 // as the player's, as the best lap's ghost) or pad, `skip` simulation steps run before the
 // first picture (the start's hold is left out then), `paint` the first car's paint, `laps` the
-// race's length, `limit` a time limit in seconds (no laps then), `penalty` an arcade race's penalty option (0 none, 1 the speed limit, 2 the pit lane) over its row, `auto_after` the step from which the computer drives the player's car, `qualify=1` a Free Qualify's practice of the field, `start` the start: 10 or 8 (a hold of so many seconds with the opening shots),
+// race's length, `skill=<arcs>:<braking>:<throttle>` every opponent's skill percents, `limit` a time limit in seconds (no laps then), `penalty` an arcade race's penalty option (0 none, 1 the speed limit, 2 the pit lane) over its row, `auto_after` the step from which the computer drives the player's car, `qualify=1` a Free Qualify's practice of the field, `start` the start: 10 or 8 (a hold of so many seconds with the opening shots),
 // <seconds> (a plain hold), none, rolling, course (the course's own: race/start_rule.h); `view=tv` the course's replay cameras;
 // `eye=x:y:z:tx:ty:tz[:ux:uy:uz]` the view from that eye toward that point (with that up) through the view's own lens; `picture=b:c:s:w` the screen settings (a new game's 3:0:0:0); `driver=0` no drivers in the cars; (GT4R_DEMO_LOG=<n> logs a demonstration's car every n steps); `replay=N` drives
 // N steps unseen and plays them back through the replay cameras (`photo=1`: Select there opens the photo pause; `check=1` first
@@ -197,6 +197,7 @@ struct Setup {
     std::string entries_file; // `entries=<path>`: the entries' equipment records and grid places from a file (a captured race's)
     int demo_skip = 0;       // its steps run unseen first (`skip`)
     bool solo = false;       // a run alone (a recorded free run's)
+    std::array<u8, 3> skill{}; // `skill=<arcs>:<braking>:<throttle>`: every opponent's skill percents (sim::ai::Pace::skill_*)
     int save_replay = 0; // `save=1`: the run `replay=N` drove saved as a replay file; `save=N`: the run at its step N
     bool photo_pause = false; // `photo=1`: Select in its replay opens the photo pause (as the Replay Theater's and the photo drive's)
     std::string race;     // `race=<label>`: the event (the car database's RACE row) the sequence runs
@@ -261,7 +262,7 @@ Setup setup_from_env() {
         const std::string k(gt3r::trim(kv.substr(0, eq))), v(gt3r::trim(kv.substr(eq + 1)));
         if (k == "course") s.course = v;
         else if (k == "car") s.car = v;
-        else if (k == "cars") s.cars = std::clamp(std::atoi(v.c_str()), 1, 16);
+        else if (k == "cars") s.cars = std::clamp(std::atoi(v.c_str()), 1, 32);
         else if (k == "view") {
             s.view = v == "in" ? race::DriveCamera::kInCar : v == "roof" ? race::DriveCamera::kRoof : race::DriveCamera::kChase;
             if (v == "back") s.look_back = true;
@@ -314,6 +315,10 @@ Setup setup_from_env() {
         else if (k == "replay_file") s.replay_file = v;
         else if (k == "entries") s.entries_file = v;
         else if (k == "save") s.save_replay = std::atoi(v.c_str());
+        else if (k == "skill") {
+            const std::vector<std::string_view> p = gt3r::split(v, ':');
+            for (size_t j = 0; j < 3 && j < p.size(); ++j) s.skill[j] = u8(std::clamp(std::atoi(std::string(p[j]).c_str()), 1, 200));
+        }
         else if (k == "start") {
             s.start_given = true;
             if (v == "course") s.course_start = true;
@@ -607,7 +612,7 @@ void load_entries(App& app, Setup& setup) {
     if (!fp || !app.db()) return;
     u32 n = 0;
     if (std::fread(&n, 4, 1, fp) != 1) n = 0;
-    setup.cars = int(std::min<u32>(n, 16));
+    setup.cars = int(std::min<u32>(n, 32));
     setup.opponents.clear(), setup.opponent_equipment.clear(), setup.paints.clear(), setup.grid_slots.clear();
     const db::Labels* labels = app.db()->labels("GENERIC_CAR");
     for (u32 i = 0; i < u32(setup.cars); ++i) {
@@ -796,6 +801,9 @@ public:
         ws.conductor = setup.conductor, ws.section = setup.rules.section;
         ws.own_hold = setup.skip == 0 && race::start_hold_steps(setup.start, setup.start_seconds) > 0;
         ws.pace = setup.pace;
+        if (setup.skill[0])
+            for (size_t i = 1; i < ws.pace.skill_corner.size() && i < size_t(setup.cars); ++i)
+                ws.pace.skill_corner[i] = setup.skill[0], ws.pace.skill_brake[i] = setup.skill[1], ws.pace.skill_throttle[i] = setup.skill[2];
         if (setup.online) ws.lan_wear = setup.online->rules.tire_wear ? 1 : 0, ws.lan_boost = setup.online->rules.boost;
         ws.bspec_book = setup.bspec_book, ws.bspec_course_marks = setup.bspec_course_marks, ws.bspec_course_known = setup.bspec_course_known;
         ws.bspec_info = setup.bspec_info;
@@ -829,7 +837,9 @@ public:
                 // In single file behind the line: the last place the course's distance back, its spacing
                 // between places (docs/formats/race_flow.md "Which start a course has").
                 e.start_speed = setup.start_speed, e.start_kind = setup.start_kind;
-                e.start_distance = float(sim::rules::rolling_start_distance(-int(std::lround(setup.start_back)), int(std::lround(setup.start_spacing)), setup.cars, e.grid_place));
+                // (a field past six: the extra places further back, the front six where a six-car field has them)
+                const int spacing = int(std::lround(setup.start_spacing)), extra = std::max(0, setup.cars - 6);
+                e.start_distance = float(sim::rules::rolling_start_distance(-int(std::lround(setup.start_back)) - extra * spacing, spacing, setup.cars, e.grid_place));
             }
             if (size_t(i) < setup.test_starts.size()) e.start_speed = setup.test_starts[size_t(i)][0] / 3.6f, e.start_distance = setup.test_starts[size_t(i)][1];
             if (i == 0 && setup.row_start_kmh > 0) e.start_speed = float(setup.row_start_kmh) / 3.6f, e.start_distance = float(setup.row_start_m);
@@ -3836,7 +3846,7 @@ public:
         if (chosen) {
             setup_.course = chosen->course, setup_.car = chosen->car;
             setup_.paint = u32(std::max(0, chosen->paint));
-            setup_.cars = std::clamp(chosen->cars, 1, 16), setup_.laps = db::event_laps(chosen->laps);
+            setup_.cars = std::clamp(chosen->cars, 1, 32), setup_.laps = db::event_laps(chosen->laps);
             setup_.scripted = true;
             from_menus_ = true;
             // GT4R_AUTODRIVE=1: the computer drives the player's car in every race the menus start (scripted
@@ -3883,6 +3893,11 @@ public:
                 entry_row_car(app, setup_, q);
                 draw_grid(app, setup_, q);
                 if (!chosen->grid_slots.empty() && chosen->grid_slots.size() == setup_.opponents.size() + 1) setup_.grid_slots = chosen->grid_slots;
+                if (chosen->skills.size() == setup_.opponents.size() + 1)
+                    for (size_t i = 0; i < chosen->skills.size() && i < setup_.pace.skill_corner.size(); ++i) {
+                        setup_.pace.skill_corner[i] = chosen->skills[i][0], setup_.pace.skill_brake[i] = chosen->skills[i][1];
+                        setup_.pace.skill_throttle[i] = chosen->skills[i][2];
+                    }
                 arcade_tires(app, setup_, q);
                 if (sequence_ == "single_race") apply_arcade_options(setup_);
                 if (sequence_ == "photo_develop") develop_setup();
@@ -5408,6 +5423,7 @@ private:
         }
         w.set("numberOfEntries", s32(n));
         w.set("playerGridNumber", places[0]);
+        w.fit_page(size_t(places[0]));
         w.set("canReplay", can_replay);
         w.course_label = setup_.course;
         w.race_label = q.race;

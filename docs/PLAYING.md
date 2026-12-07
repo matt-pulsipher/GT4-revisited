@@ -67,7 +67,17 @@ language, and the options' Language changes it.
    choices are kept (`config.ini` `[quickrace]`). On Prologue, Quick race is its arcade's single race on any of its courses
    with any of its arcade's cars, at its three difficulties (no custom race).
    Its first item, *Custom race*, is your own race: any course, the laps, your car and color and your place on the grid, and
-   up to as many opponents as the course's field holds, each any car in any color. *Fill the grid like Arcade* draws the
+   up to 31 opponents on a circuit (a course whose own field is six; the others, two on the dirt, snow and one-on-one
+   courses, keep their own), each any car in any color. Past six cars the grid carries on two by two behind the course's
+   places (a rolling start: the extra cars further back in the line), and the pages before and after the race list the first
+   six, or the first five and your car when you start further back. Each opponent has a skill (left and right on its row;
+   *Opponents' skill* sets them all): Beginner, Amateur, Intermediate, Professional (the game's own driving) or Expert, which
+   change how fast its driver takes the corners, how late it brakes and how hard it accelerates (a lap about 11 %, 6.5 %
+   and 3 % slower than Professional, Expert about 2 % faster; `config.ini` `opponentN = car:paint:skill`, skill 0 .. 4).
+   *Grid order* places the opponents around your place: As listed (Opponent 1 first), Fastest first, Slowest first (by the
+   car's rating in the game's data and the driver's skill; among race cars the rating can be about 1.5 s a lap off) or Random
+   (drawn anew each start; `config.ini` `grid_order`).
+   *Fill the grid like Arcade* draws the
    opponents as Arcade does for your car at its difficulty level (-10 to +10); then change any of them. The race is Arcade's
    single race (its start, tires and pages). Gran Turismo 4 sets no skill per driver (Arcade's difficulty only chooses which
    cars race), and no race of the game has a catch-up: the opponents drive as Arcade's do. *Save as...* keeps a race under a
@@ -572,7 +582,7 @@ GT4R_DATA_DIR=<a scratch folder> SDL_AUDIODRIVER=dummy gt4r <disc> \
 - `GT4R_MENU` and `GT4R_RACE` set up the menu pages and *Drive* screens for a check (the tops of
   `src/gt4r/app/screen_menu_viewer.cpp` and `screen_race.cpp`).
 - `--screen quickrace` with `GT4R_QUICKRACE="event=am_sunday_0002,car=ford_gt_05,start"` starts a Quick race at once
-  (`event=arcade:tsukuba`, `license:l0b0001`, `mission:<label>`; a custom race `page=custom,course=tsukuba,grid=ka_01:2/cobra_67:0,place=1`;
+  (`event=arcade:tsukuba`, `license:l0b0001`, `mission:<label>`; a custom race `page=custom,course=tsukuba,grid=ka_01:2/cobra_67:0:expert,place=1,order=fastest` (an opponent's skill after its paint; `order` listed, fastest, slowest or random);
   the top of `src/gt4r/app/screen_quick_race.cpp`).
 - Scripted runs (`--shot`, `--sweep`, `--record`, `--keys`, `--stats`, or `GT4R_RACE`, `GT4R_MENU` or `GT4R_VIEWER` set) show
   nothing: no window, no Dock icon, nothing to take the focus; they play no sound (`SDL_AUDIODRIVER` names another

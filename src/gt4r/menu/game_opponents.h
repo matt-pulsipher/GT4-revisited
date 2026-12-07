@@ -67,6 +67,7 @@ struct PickInput {
     std::vector<std::string> list;
     F offset, range;
     int count = 5;
+    int field = 0; // ours: more than five draws that many (a custom race's field), the window widened to hold them
     bool dirt = false;
     std::function<bool(const std::string&, int& category)> category;  // false: no such car
     std::function<F(const std::string&)> score;                         // 0 for a car that cannot be built

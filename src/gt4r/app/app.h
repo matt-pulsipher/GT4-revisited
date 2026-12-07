@@ -486,6 +486,9 @@ struct RaceStart {
     std::map<std::string, std::variant<s32, float, std::string>> options;
     // Each entry's start place (0 the front) by the entry's number, 0 the player's (Quick race's custom race); empty: the race's own.
     std::vector<int> grid_slots;
+    // Each entry's skill by the entry's number (Quick race's custom race): percents of the arcs' speeds, the braking and the
+    // throttle over the event's (sim::ai::Pace::skill_*; 100 the event's own). Empty: none.
+    std::vector<std::array<u8, 3>> skills;
 };
 std::unique_ptr<Screen> make_race_screen(App& app, const RaceStart& start);
 // The photo shoot the menus ask for (the sequence "photo_shoot"): the location and the car of the running menus' request; it runs the
