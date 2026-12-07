@@ -31,6 +31,7 @@
 #include "gt4r/app/app.h"
 #include "gt4r/app/car_picker.h"
 #include "gt4r/app/page.h"
+#include "gt4r/app/piece_pictures.h"
 
 #include "base/log.h"
 #include "gt4r/formats/db/race_events.h"
@@ -261,9 +262,13 @@ public:
         }
         Page& p = pages_.back();
         if (p.kind == Page::Setup) build_ahead(app);
-        if (p.kind == Page::Custom) app.course_ahead().want(app.vfs(), app.gpu(), custom_.course);
-        build(p);
-        p.rows.update(app);
+        if (p.kind == Page::Custom) {
+            app.course_ahead().want(app.vfs(), app.gpu(), custom_.course);
+            update_custom(app);
+        } else {
+            build(p);
+            p.rows.update(app);
+        }
         if (go_) {
             const std::function<void()> go = std::exchange(go_, {});
             go();
@@ -284,6 +289,7 @@ public:
 
     void render(App& app, Ui& ui) override {
         Page& p = pages_.back();
+        if (p.kind == Page::Custom && !(typing_ && keys_.is_open())) return render_custom(app, ui);
         build(p);
         if (typing_ && keys_.is_open()) {
             page_header(app, ui, "QUICK RACE", "Save the custom race");
@@ -509,10 +515,7 @@ private:
                 });
             return;
         }
-        if (p.kind == Page::Custom) {
-            build_custom(r);
-            return;
-        }
+        if (p.kind == Page::Custom) return; // (a page of its own: render_custom)
         // The setup.
         if (event_ < 0) return;
         const QuickEvent& e = events_[size_t(event_)];
@@ -637,77 +640,364 @@ private:
             LOG_WARN("Quick race: %s", error_.c_str());
         }
     }
-    void build_custom(PageRows& r) {
-        r.action("Course", course_name(custom_.course), "choose another", [this] {
+    // ---- The custom race's page ----------------------------------------------------------------------------------------
+    // The course, the race's rows and the car under the cursor at the left; the field's rows and the lineup in its start order
+    // (each car's picture, name and color, and its driver's skill) at the right; Save, Delete and Start along the bottom. The
+    // pad's Up and Down go through every row in that order, Left and Right change the row's value (on the buttons: the next
+    // button), Cross presses it.
+    enum class CRow { Course, Laps, Gearbox, Order, Opponents, Place, SkillAll, Fill, Grid, Save, Delete, Start };
+    struct CRowAt {
+        CRow kind;
+        int grid; // Grid: the lineup's row
+        gt3r::UiRect r;
+    };
+    static constexpr float kLeftX = 8, kLeftW = 232, kLeftY = 88, kRowH = 17, kRightX = 248, kRightR = 632, kTopY = 26;
+    static constexpr float kButtonY = 316, kButtonH = 22, kLineH = 26, kGridBottom = kButtonY - 4;
+    enum PointerList { kListRow, kListBack, kListForward, kListLineup };
+
+    std::vector<CRow> left_rows() const { return {CRow::Course, CRow::Laps, CRow::Gearbox, CRow::Order}; }
+    std::vector<CRow> right_rows() {
+        if (field_size(custom_.course) <= 1) return {CRow::Opponents};
+        return {CRow::Opponents, CRow::Place, CRow::SkillAll, CRow::Fill};
+    }
+    int saved_index() const {
+        for (size_t i = 0; i < saved_.size() && !custom_.name.empty(); ++i)
+            if (saved_[i].name == custom_.name) return int(i);
+        return -1;
+    }
+    // The lineup in its start order: -1 the player, else the opponent's index. Fastest and Slowest first show the order the
+    // race will have; Random is drawn at the start (shown as listed).
+    std::vector<int> lineup() {
+        const int n = int(custom_.opponents.size());
+        std::vector<int> ranked;
+        if (custom_.order == GridOrder::Fastest || custom_.order == GridOrder::Slowest) {
+            std::string key = kGridOrderKeys[int(custom_.order)];
+            for (int k = 0; k < n; ++k) key += "/" + custom_.opponents[size_t(k)].label + ":" + std::to_string(custom_.skill(size_t(k)));
+            if (key != rank_key_) rank_key_ = key, rank_ = ranked_opponents(n, false);
+            ranked = rank_;
+        }
+        const std::vector<int> slots = custom_.grid_slots(ranked);
+        std::vector<int> out(slots.size(), -1);
+        for (size_t i = 0; i < slots.size(); ++i) out[size_t(slots[i])] = int(i) - 1;
+        return out;
+    }
+    float lineup_top() { return kTopY + float(right_rows().size()) * kRowH + 4; }
+    std::vector<CRowAt> custom_rows() {
+        std::vector<CRowAt> rows;
+        float y = kLeftY;
+        for (CRow k : left_rows()) rows.push_back({k, -1, {kLeftX, y, kLeftW, kRowH}}), y += kRowH;
+        y = kTopY;
+        for (CRow k : right_rows()) rows.push_back({k, -1, {kRightX, y, kRightR - kRightX, kRowH}}), y += kRowH;
+        y = lineup_top() - lineup_scroll_;
+        for (int r = 0; r < int(lineup_.size()) && field_size(custom_.course) > 1; ++r) rows.push_back({CRow::Grid, r, {kRightX, y, kRightR - kRightX, kLineH}}), y += kLineH;
+        rows.push_back({CRow::Save, -1, {kLeftX, kButtonY, 112, kButtonH}});
+        if (saved_index() >= 0) rows.push_back({CRow::Delete, -1, {kLeftX + 118, kButtonY, 114, kButtonH}});
+        rows.push_back({CRow::Start, -1, {kRightR - 200, kButtonY, 200, kButtonH}});
+        return rows;
+    }
+    float lineup_content() const { return float(lineup_.size()) * kLineH; }
+    void clamp_lineup_scroll() {
+        const float room = kGridBottom - lineup_top();
+        lineup_scroll_ = std::clamp(lineup_scroll_, 0.0f, std::max(0.0f, lineup_content() - room));
+    }
+    // The lineup scrolled so that the selected row shows.
+    void follow(const std::vector<CRowAt>& rows) {
+        if (custom_sel_ < 0 || custom_sel_ >= int(rows.size()) || rows[size_t(custom_sel_)].kind != CRow::Grid) return;
+        const float top = lineup_top(), at = float(rows[size_t(custom_sel_)].grid) * kLineH;
+        if (at < lineup_scroll_) lineup_scroll_ = at;
+        if (at + kLineH > lineup_scroll_ + (kGridBottom - top)) lineup_scroll_ = at + kLineH - (kGridBottom - top);
+        clamp_lineup_scroll();
+    }
+    std::string place_name(int k) const { // k 1 ..
+        const int t = k % 100 >= 11 && k % 100 <= 13 ? 0 : k % 10;
+        return k == 1 ? std::string("1st (pole)") : std::to_string(k) + (t == 1 ? "st" : t == 2 ? "nd" : t == 3 ? "rd" : "th");
+    }
+    bool skills_same() const {
+        for (size_t k = 1; k < custom_.opponents.size(); ++k)
+            if (custom_.skill(k) != custom_.skill(0)) return false;
+        return true;
+    }
+    std::string custom_value(CRow k) {
+        const int cars = int(custom_.opponents.size()) + 1;
+        switch (k) {
+        case CRow::Course: return course_name(custom_.course);
+        case CRow::Laps: return std::to_string(custom_.laps);
+        case CRow::Gearbox: return manual_ ? "Manual" : "Automatic";
+        case CRow::Order: return kGridOrderNames[int(custom_.order)];
+        case CRow::Opponents: return field_size(custom_.course) <= 1 ? std::string("None on this course") : std::to_string(custom_.opponents.size());
+        case CRow::Place: return place_name((custom_.place < 0 ? cars - 1 : std::min(custom_.place, cars - 1)) + 1) + " of " + std::to_string(cars);
+        case CRow::SkillAll: return custom_.opponents.empty() ? std::string("-") : skills_same() ? std::string(kSkills[custom_.skill(0)].name) : std::string("Mixed");
+        case CRow::Fill: return fill_level_ > 0 ? "+" + std::to_string(fill_level_) : std::to_string(fill_level_);
+        default: return {};
+        }
+    }
+    static const char* custom_label(CRow k) {
+        switch (k) {
+        case CRow::Laps: return "Laps";
+        case CRow::Gearbox: return "Transmission";
+        case CRow::Order: return "Grid order";
+        case CRow::Opponents: return "Opponents";
+        case CRow::Place: return "Your place";
+        case CRow::SkillAll: return "Skill for all";
+        case CRow::Fill: return "Fill like Arcade";
+        default: return "";
+        }
+    }
+    std::string custom_hint(const CRowAt& r) {
+        switch (r.kind) {
+        case CRow::Course: return "{Left/Right}: change  {Cross}: the list";
+        case CRow::Fill: return "{Left/Right}: level  {Cross}: draw the opponents";
+        case CRow::Grid: return lineup_[size_t(r.grid)] < 0 ? "{Cross}: your car" : "{Left/Right}: skill  {Cross}: its car";
+        case CRow::Save: return "{Cross}: keep it under a name";
+        case CRow::Delete: return delete_armed_ ? "{Cross}: delete it" : "{Cross}: delete this saved race";
+        case CRow::Start: return custom_.order == GridOrder::Random ? "{Cross}: start (the grid drawn now)" : "{Cross}: start the race";
+        default: return "{Left/Right}: change";
+        }
+    }
+
+    void custom_change(const std::vector<CRowAt>& rows, int at, int d) {
+        const CRowAt& r = rows[size_t(at)];
+        const int cars = int(custom_.opponents.size()) + 1, most = field_size(custom_.course) - 1;
+        const int step = d > 0 ? 1 : -1;
+        switch (r.kind) {
+        case CRow::Course: {
+            if (course_list_.empty()) return;
+            int i = 0;
+            for (size_t c = 0; c < course_list_.size(); ++c)
+                if (course_list_[c] == custom_.course) i = int(c);
+            i = (i + step + int(course_list_.size())) % int(course_list_.size());
+            custom_.course = course_list_[size_t(i)];
+            fit_field();
+            if (custom_.opponents.empty() && field_size(custom_.course) > 1) fill_like_arcade(std::min(5, field_size(custom_.course) - 1));
+            break;
+        }
+        case CRow::Laps: custom_.laps = std::clamp(custom_.laps + d, 1, kMaxLaps); break;
+        case CRow::Gearbox: manual_ = !manual_, keep(); break;
+        case CRow::Order: custom_.order = GridOrder((int(custom_.order) + step + 4) % 4); break;
+        case CRow::Opponents: {
+            if (most <= 0) return;
+            const int n = std::clamp(int(custom_.opponents.size()) + d, 1, most);
+            if (n < int(custom_.opponents.size())) custom_.opponents.resize(size_t(n));
+            else if (n > int(custom_.opponents.size())) fill_like_arcade(n);
+            fit_field();
+            break;
+        }
+        case CRow::Place: {
+            const int mine = custom_.place < 0 ? cars - 1 : std::min(custom_.place, cars - 1);
+            const int now = std::clamp(mine + d, 0, cars - 1);
+            custom_.place = now == cars - 1 ? -1 : now;
+            break;
+        }
+        case CRow::SkillAll: {
+            const int s = std::clamp(custom_.skill(0) + step, 0, kSkillCount - 1);
+            for (size_t k = 0; k < custom_.opponents.size(); ++k) custom_.set_skill(k, skills_same() ? s : custom_.skill(0));
+            if (!skills_same()) return;
+            break;
+        }
+        case CRow::Fill: fill_level_ = std::clamp(fill_level_ + step, -10, 10), keep(); return;
+        case CRow::Grid: {
+            const int k = lineup_[size_t(r.grid)];
+            if (k < 0) return;
+            custom_.set_skill(size_t(k), custom_.skill(size_t(k)) + step);
+            break;
+        }
+        case CRow::Save:
+        case CRow::Delete:
+        case CRow::Start: { // (the next button that way)
+            for (int i = at + step; i >= 0 && i < int(rows.size()); i += step)
+                if (rows[size_t(i)].kind == CRow::Save || rows[size_t(i)].kind == CRow::Delete || rows[size_t(i)].kind == CRow::Start) {
+                    custom_sel_ = i, delete_armed_ = false;
+                    break;
+                }
+            return;
+        }
+        }
+        keep_custom();
+    }
+    void custom_press(const std::vector<CRowAt>& rows, int at) {
+        const CRowAt& r = rows[size_t(at)];
+        switch (r.kind) {
+        case CRow::Course:
             go_ = [this] {
                 Page n{Page::Courses, 0, {}};
                 for (size_t i = 0; i < course_list_.size(); ++i)
                     if (course_list_[i] == custom_.course) n.rows.selected = int(i), n.rows.scroll.first = std::max(0, int(i) - 8);
                 pages_.push_back(std::move(n));
             };
-        });
-        {
-            std::vector<std::string> laps;
-            for (int n = 1; n <= kMaxLaps; ++n) laps.push_back(std::to_string(n));
-            r.choice("Laps", laps, size_t(std::clamp(custom_.laps, 1, kMaxLaps) - 1), [this](size_t i) { custom_.laps = int(i) + 1, keep_custom(); });
+            return;
+        case CRow::Fill: fill_like_arcade(int(custom_.opponents.size())), keep_custom(); return;
+        case CRow::Grid: {
+            const int k = lineup_[size_t(r.grid)];
+            go_ = [this, k] { pick(k); };
+            return;
         }
-        r.action("Your car", cars_->name(custom_.car.label) + ", " + paint_name(custom_.car), "choose another", [this] {
-            go_ = [this] { pick(-1); };
-        });
-        r.choice("Transmission", {"Automatic", "Manual"}, manual_ ? 1 : 0, [this](size_t i) { manual_ = i == 1, keep(); });
-        const int most = field_size(custom_.course) - 1;
-        if (most <= 0) {
-            r.info("Opponents", "none on this course");
-        } else {
-            std::vector<std::string> counts;
-            for (int n = 1; n <= most; ++n) counts.push_back(std::to_string(n));
-            const int now = std::clamp(int(custom_.opponents.size()), 1, most);
-            r.choice("Opponents", counts, size_t(now - 1), [this](size_t i) {
-                const int n = int(i) + 1;
-                if (n < int(custom_.opponents.size())) custom_.opponents.resize(size_t(n));
-                else if (n > int(custom_.opponents.size())) fill_like_arcade(n);
-                fit_field(), keep_custom();
-            });
-            std::vector<std::string> places;
-            const int cars = int(custom_.opponents.size()) + 1;
-            for (int k = 1; k <= cars; ++k) {
-                const int t = k % 100 >= 11 && k % 100 <= 13 ? 0 : k % 10;
-                places.push_back(k == 1 ? std::string("1st (pole)") : std::to_string(k) + (t == 1 ? "st" : t == 2 ? "nd" : t == 3 ? "rd" : "th"));
+        case CRow::Save: go_ = [this] { ask_name(); }; return;
+        case CRow::Delete:
+            if (!delete_armed_) {
+                delete_armed_ = true;
+                return;
             }
-            const int mine = custom_.place < 0 ? cars - 1 : std::min(custom_.place, cars - 1);
-            r.choice("Your place", places, size_t(mine), [this, cars](size_t i) { custom_.place = int(i) == cars - 1 ? -1 : int(i), keep_custom(); });
-            r.choice("Grid order", {kGridOrderNames, kGridOrderNames + 4}, size_t(custom_.order), [this](size_t i) { custom_.order = GridOrder(i), keep_custom(); });
-            std::vector<std::string> levels;
-            for (int v = -10; v <= 10; ++v) levels.push_back(v > 0 ? "+" + std::to_string(v) : std::to_string(v));
-            PageRow& fill = r.choice("Fill the grid like Arcade", levels, size_t(std::clamp(fill_level_, -10, 10) + 10), [this](size_t i) { fill_level_ = int(i) - 10, keep(); });
-            fill.press = [this] { go_ = [this] { fill_like_arcade(int(custom_.opponents.size())), keep_custom(); }; };
-            fill.press_hint = "draw the opponents at this level";
-            // Every opponent's skill at once ("Mixed" while they differ), then each opponent: its car (press) and its skill
-            // (left, right).
-            {
-                std::vector<std::string> all;
-                for (const Skill& s : kSkills) all.push_back(s.name);
-                bool same = true;
-                for (size_t k = 1; k < custom_.opponents.size(); ++k) same = same && custom_.skill(k) == custom_.skill(0);
-                if (!same) all.push_back("Mixed");
-                r.choice("Opponents' skill", all, same ? size_t(custom_.skill(0)) : all.size() - 1, [this](size_t i) {
-                    if (int(i) >= kSkillCount) return;
-                    for (size_t k = 0; k < custom_.opponents.size(); ++k) custom_.set_skill(k, int(i));
-                    keep_custom();
-                });
-            }
-            for (size_t k = 0; k < custom_.opponents.size(); ++k) {
-                const PickedCar& o = custom_.opponents[k];
-                std::vector<std::string> shown;
-                const std::string car = cars_->name(o.label) + ", " + paint_name(o) + "  ";
-                for (const Skill& s : kSkills) shown.push_back(car + s.name);
-                PageRow& row = r.choice("Opponent " + std::to_string(k + 1), shown, size_t(custom_.skill(k)), [this, k](size_t i) { custom_.set_skill(k, int(i)), keep_custom(); });
-                row.press = [this, k] { go_ = [this, k] { pick(int(k)); }; };
-                row.press_hint = "choose another car";
+            delete_armed_ = false;
+            if (const int i = saved_index(); i >= 0) remove_saved(size_t(i));
+            return;
+        case CRow::Start: go_ = [this] { start_custom(app_); }; return;
+        default: custom_change(rows, at, 1); return;
+        }
+    }
+
+    void update_custom(App& app) {
+        lineup_ = lineup();
+        clamp_lineup_scroll();
+        std::vector<CRowAt> rows = custom_rows();
+        const int n = int(rows.size());
+        custom_sel_ = std::clamp(custom_sel_, 0, n - 1);
+        const MenuInput& m = app.menu();
+        if (const int v = m.vertical()) {
+            custom_sel_ = (custom_sel_ + v + n) % n;
+            delete_armed_ = false;
+            follow(rows);
+            return;
+        }
+        int h = m.horizontal();
+        if (m.pressed(PadButton::L1)) h = -10;
+        if (m.pressed(PadButton::R1)) h = 10;
+        if (h) return custom_change(rows, custom_sel_, h);
+        if (m.pressed(PadButton::Cross)) return custom_press(rows, custom_sel_);
+        // The mouse: a row under it is selected, a click presses it (on an arrow: steps its value); the wheel or a drag
+        // scrolls the lineup.
+        if (const float turns = pointer_.wheel(app, kListLineup); turns != 0) lineup_scroll_ -= turns * kLineH, clamp_lineup_scroll();
+        for (const RowPointer::Hit& hit : pointer_.read(app)) {
+            if (hit.row < 0 || hit.row >= n) continue;
+            if (hit.list == kListRow) {
+                if (custom_sel_ != hit.row) delete_armed_ = false;
+                custom_sel_ = hit.row;
+                if (hit.click) return custom_press(rows, hit.row);
+            } else if (hit.click && (hit.list == kListBack || hit.list == kListForward)) {
+                custom_sel_ = hit.row;
+                return custom_change(rows, hit.row, hit.list == kListBack ? -1 : 1);
             }
         }
-        r.action("Save as...", custom_.name, "keep it under a name", [this] { go_ = [this] { ask_name(); }; });
-        r.action("Start", "", "start the race", [this] { go_ = [this] { start_custom(app_); }; });
+    }
+
+    // A value between two arrow buttons (as GT3 Revisited's pages step a value): the arrows the mouse clicks.
+    void value_arrows(Ui& ui, const gt3r::UiRect& b, const std::string& value, bool focused, int row, bool arrows = true) {
+        const float aw = 16, ty = b.y + (b.h - Ui::kChar) / 2;
+        if (!arrows) {
+            ui.text(b.x + aw + 6, ty, Ui::clip(value, b.w - aw - 8), focused ? colors::kText : colors::kText);
+            return;
+        }
+        const gt3r::UiRect back{b.x, b.y, aw, b.h}, fwd{b.right() - aw, b.y, aw, b.h};
+        for (const gt3r::UiRect& a : {back, fwd}) {
+            ui.fill_round(a.x, a.y, a.w, a.h, 3, colors::kPanel);
+            ui.frame_round(a.x, a.y, a.w, a.h, 3, 1, focused ? colors::kAccent : colors::kHighlight);
+        }
+        ui.text_center_in(back.x, back.w, ty, "<", focused ? colors::kAccent : colors::kText);
+        ui.text_center_in(fwd.x, fwd.w, ty, ">", focused ? colors::kAccent : colors::kText);
+        ui.text(back.right() + 6, ty, Ui::clip(value, b.w - 2 * aw - 12), colors::kText);
+        pointer_.place(kListBack, row, back);
+        pointer_.place(kListForward, row, fwd);
+    }
+
+    void render_custom(App& app, Ui& ui) {
+        Page& p = pages_.back();
+        lineup_ = lineup();
+        clamp_lineup_scroll();
+        const std::vector<CRowAt> rows = custom_rows();
+        custom_sel_ = std::clamp(custom_sel_, 0, int(rows.size()) - 1);
+        page_header(app, ui, "QUICK RACE", title(p));
+        pointer_.begin();
+        // The course: its map and its name's logo.
+        const float artH = kLeftY - kTopY - 4;
+        ui.fill_round(kLeftX, kTopY, kLeftW, artH, 6, colors::kPanel);
+        const std::string base = custom_.course.rfind("r_", 0) == 0 ? custom_.course.substr(2) : custom_.course;
+        pictures_.draw(app, "crs_map", base, SDL_FRect{kLeftX + 4, kTopY + 3, artH - 6, artH - 6});
+        const SDL_FRect logo{kLeftX + artH + 4, kTopY + 6, kLeftW - artH - 12, artH - 22};
+        if (!pictures_.draw(app, "crs_logo", custom_.course, logo)) pictures_.draw(app, "crs_logo", base, logo);
+        const int field = field_size(custom_.course);
+        ui.text(logo.x, kTopY + artH - 13, Ui::clip(field <= 1 ? std::string("One car on this course") : "Up to " + std::to_string(field) + " cars", logo.w), colors::kDim);
+        // The rows.
+        const float top = lineup_top();
+        for (size_t i = 0; i < rows.size(); ++i) {
+            const CRowAt& r = rows[i];
+            const gt3r::UiRect& b = r.r;
+            const bool f = int(i) == custom_sel_;
+            if (r.kind == CRow::Grid) {
+                if (b.y < top - 0.5f || b.bottom() > kGridBottom + 0.5f) continue; // (scrolled out of the column)
+                render_line(app, ui, r, f, int(i));
+                continue;
+            }
+            if (r.kind == CRow::Save || r.kind == CRow::Delete || r.kind == CRow::Start) {
+                const std::string label = r.kind == CRow::Save ? "Save race" : r.kind == CRow::Start ? "Start race" : delete_armed_ ? "Press again" : "Delete race";
+                ui.button(b, label, f, false, r.kind == CRow::Start);
+                pointer_.place(kListRow, int(i), b);
+                continue;
+            }
+            if (f) ui.fill_round(b.x, b.y, b.w, b.h - 1, 4, colors::kHighlight);
+            pointer_.place(kListRow, int(i), {b.x, b.y, b.w, b.h - 1});
+            const std::string label = custom_label(r.kind);
+            if (!label.empty()) ui.text(b.x + 6, b.y + (b.h - 1 - Ui::kChar) / 2, label, f ? colors::kAccent : colors::kText);
+            const float vx = label.empty() ? b.x + 2 : b.x + (r.r.x >= kRightX ? 130 : 92);
+            const bool steps = !(r.kind == CRow::Opponents && field <= 1);
+            value_arrows(ui, {vx, b.y + 1, b.right() - vx - 2, b.h - 3}, custom_value(r.kind), f, int(i), steps);
+        }
+        if (const float content = lineup_content(); content > kGridBottom - top)
+            ui.scrollbar(gt3r::UiRect{kRightX, top, kRightR - kRightX + 6, kGridBottom - top}, content, lineup_scroll_);
+        pointer_.rows(kListLineup, 0, 1, kRightX, top, kRightR - kRightX, kGridBottom - top);
+        // The car under the cursor (an opponent's, else the player's).
+        const CRowAt& at = rows[size_t(custom_sel_)];
+        const int who = at.kind == CRow::Grid ? lineup_[size_t(at.grid)] : -1;
+        const PickedCar& shown = who >= 0 && who < int(custom_.opponents.size()) ? custom_.opponents[size_t(who)] : custom_.car;
+        const float sy = kLeftY + float(left_rows().size()) * kRowH + 4;
+        const SDL_FRect stage{kLeftX, sy, kLeftW, kGridBottom - sy};
+        ui.fill_round(stage.x, stage.y, stage.w, stage.h, 6, colors::kPanel);
+        ui.text(stage.x + 8, stage.y + 6, Ui::clip((who >= 0 ? "" : "Your car: ") + cars_->name(shown.label), stage.w - 16), colors::kText);
+        paint_swatch(ui, stage.x + 8, stage.y + 17, shown);
+        ui.text(stage.x + 20, stage.y + 17, Ui::clip(paint_name(shown) + (who >= 0 ? std::string(", ") + kSkills[custom_.skill(size_t(who))].name : std::string()), stage.w - 16), colors::kDim);
+        float bottom = stage.y + stage.h - 4;
+        if (!error_.empty()) {
+            const std::vector<std::string> lines = Ui::wrap(error_, stage.w - 16);
+            bottom -= float(lines.size()) * 11;
+            for (size_t l = 0; l < lines.size(); ++l) ui.text(stage.x + 8, bottom + float(l) * 11, lines[l], colors::kBad);
+        }
+        pictures_.draw(app, "car_pict", shown.label, SDL_FRect{stage.x + 8, stage.y + 30, stage.w - 16, bottom - stage.y - 32}, 4.0f / 3.0f);
+        // A name being typed.
+        if (typing_) {
+            const float w = 300, x = (640 - w) / 2, y = 140;
+            ui.fill_round(x, y, w, 50, 6, colors::kHighlight);
+            ui.text(x + 12, y + 10, "Save race as", colors::kAccent);
+            ui.text(x + 12, y + 28, Ui::clip(typed_text_ + "_", w - 24), colors::kText);
+        }
+        ui.footer(custom_hint(at) + "  {Triangle}: back");
+    }
+    // A lineup row: its start place, the car's picture, its name and color, and its driver's skill.
+    void render_line(App& app, Ui& ui, const CRowAt& r, bool f, int i) {
+        const gt3r::UiRect& b = r.r;
+        const int k = lineup_[size_t(r.grid)];
+        const bool mine = k < 0;
+        const PickedCar& c = mine ? custom_.car : custom_.opponents[size_t(k)];
+        if (f) ui.fill_round(b.x, b.y, b.w, b.h - 1, 4, colors::kHighlight);
+        else if (mine) ui.fill_round(b.x, b.y, b.w, b.h - 1, 4, colors::kPanel);
+        pointer_.place(kListRow, i, {b.x, b.y, b.w, b.h - 1});
+        const float ty = b.y + 3;
+        ui.text_right(b.x + 18, b.y + (b.h - Ui::kChar) / 2, custom_.order == GridOrder::Random && !mine ? "?" : std::to_string(r.grid + 1), colors::kDim);
+        pictures_.draw(app, "car_pict", c.label, SDL_FRect{b.x + 24, b.y + 1, (b.h - 3) * 4 / 3, b.h - 3}, 4.0f / 3.0f);
+        const float nx = b.x + 24 + (b.h - 3) * 4 / 3 + 6, skill_w = 132;
+        const float room = b.right() - skill_w - 8 - nx;
+        ui.text(nx, ty, Ui::clip((mine ? "You: " : "") + cars_->name(c.label), room), mine ? colors::kAccent : f ? colors::kText : colors::kText);
+        paint_swatch(ui, nx, ty + 11, c);
+        ui.text(nx + 12, ty + 11, Ui::clip(paint_name(c), room - 12), colors::kDim);
+        if (mine) {
+            ui.text(b.right() - skill_w + 22, b.y + (b.h - Ui::kChar) / 2, "Your car", colors::kDim);
+            return;
+        }
+        value_arrows(ui, {b.right() - skill_w, b.y + 4, skill_w - 4, b.h - 9}, kSkills[custom_.skill(size_t(k))].name, f, i);
+    }
+    // The car's color as a small square (the disc's pictures show each car in one color).
+    void paint_swatch(Ui& ui, float x, float y, const PickedCar& c) {
+        const std::vector<CarCatalog::Paint>& p = cars_->paints(c.label);
+        const std::array<u8, 3>& rgb = p[size_t(std::clamp(c.paint, 0, int(p.size()) - 1))].rgb;
+        ui.fill_round(x, y, 8, 8, 2, Color{rgb[0], rgb[1], rgb[2]});
+        ui.frame_round(x, y, 8, 8, 2, 1, colors::kDim);
     }
     std::string paint_name(const PickedCar& c) {
         const std::vector<CarCatalog::Paint>& p = cars_->paints(c.label);
@@ -852,14 +1142,14 @@ private:
     // An opponent's expected pace (higher faster): minus its expected lap, in units of a lap's evaluation term. The lap from
     // the car's evaluation e as 13.4 + 1 / e^2 (fitted to the computer's laps at Professional at Tsukuba, from a Ka at 0.36 to
     // the race cars at 0.74: within 2 % of the measured), times its skill's lap (kSkillLap). A car without one at the back.
-    float pace_of(size_t k) {
+    float pace_of(size_t k, bool log = true) {
         const float e = evaluation(custom_.opponents[k].label);
         const float lap = e > 0.05f ? (13.4f + 1.0f / (e * e)) * kSkillLap[custom_.skill(k)] : 1e6f;
-        LOG_INFO("Quick race: opponent %zu %s: evaluation %.4f, %s, expected lap %.3f", k + 1, custom_.opponents[k].label.c_str(), double(e), kSkills[custom_.skill(k)].name, double(lap));
+        if (log) LOG_INFO("Quick race: opponent %zu %s: evaluation %.4f, %s, expected lap %.3f", k + 1, custom_.opponents[k].label.c_str(), double(e), kSkills[custom_.skill(k)].name, double(lap));
         return -lap;
     }
     // The first `n` opponents' indices in the grid order's order, the first nearest the front (empty: as listed).
-    std::vector<int> ranked_opponents(int n) {
+    std::vector<int> ranked_opponents(int n, bool log = true) {
         std::vector<int> idx;
         for (int k = 0; k < n; ++k) idx.push_back(k);
         switch (custom_.order) {
@@ -872,12 +1162,13 @@ private:
         case GridOrder::Fastest:
         case GridOrder::Slowest: {
             std::vector<float> pace(static_cast<size_t>(n), 0.0f);
-            for (int k = 0; k < n; ++k) pace[size_t(k)] = pace_of(size_t(k));
+            for (int k = 0; k < n; ++k) pace[size_t(k)] = pace_of(size_t(k), log);
             const bool fast = custom_.order == GridOrder::Fastest;
             std::stable_sort(idx.begin(), idx.end(), [&](int a, int b) { return fast ? pace[size_t(a)] > pace[size_t(b)] : pace[size_t(a)] < pace[size_t(b)]; });
             break;
         }
         }
+        if (!log) return idx;
         std::string line;
         for (int k : idx) line += " " + std::to_string(k + 1);
         LOG_INFO("Quick race: grid order %s, the opponents front to back:%s", kGridOrderKeys[int(custom_.order)], line.c_str());
@@ -1132,6 +1423,14 @@ private:
     std::vector<std::string> course_list_;
     std::map<std::string, int> fields_;
     int fill_level_ = 0;
+    // The custom race's page.
+    int custom_sel_ = 0;
+    float lineup_scroll_ = 0;
+    bool delete_armed_ = false;
+    std::vector<int> lineup_, rank_;
+    std::string rank_key_;
+    RowPointer pointer_;
+    PiecePictures pictures_;
     // Prologue's arcade: the cars' own races, the dirt courses.
     bool prologue_ = false;
     std::map<std::string, std::string> prologue_races_;
