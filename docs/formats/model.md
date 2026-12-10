@@ -66,6 +66,10 @@ handler steps over:
 | 0x58 | 0 | two render states off |
 | 0x59 / 0x5A | u8 / u16 id | calls the model's callback with the id; what it returns is not used (a car's ids: [the car's callback](#the-cars-callback)) |
 
+GT4R starts a program at face 2, the side the shared engine's culling removes (the back of the
+triangles' winding); 0x40 switches the face, 0x4E / 0x4F set it. The driver figure reverses the winding
+of a part whose draws cull face 1, so the engine removes the side the game removes.
+
 Jumps (0x08, 0x09) are from their operand's address; a switch table's entries each from their
 own address, as in GTM1.
 

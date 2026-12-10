@@ -101,6 +101,8 @@ DriverModels::DriverModels(render::GpuContext& ctx, ByteSpan set, const std::str
         o.weighted_reflection = true;
         o.gs_mip_levels = true;
         gt3r::scene::Model m = converted.build(o, name + "/driver");
+        // The game culls face 1: draw the part with its triangles reversed, so the engine removes the same side.
+        if (converted.cull_faces(parts_[i].model) == mdls::kCullFace1) mdls::reverse_winding(m);
         bool any = false;
         for (const gt3r::scene::Mesh& mesh : m.meshes) any |= !mesh.indices.empty();
         if (!any) continue;

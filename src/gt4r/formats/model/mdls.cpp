@@ -89,7 +89,7 @@ int car_value_callback(ByteSpan d, u8 op, size_t a) {
 // Walks a draw program from `start` over every path and replaces the commands GTM1 lacks.
 // `blended`: per shape, whether every packet of it is drawn with blending (its GIF tag's PRIM.ABE).
 void patch_program(Bytes& b, size_t start, ConvertStats& st, const Scene& scene, const std::vector<bool>& blended, std::set<u32>* shapes = nullptr,
-                   std::map<u32, u16>* weights = nullptr) {
+                   std::map<u32, u16>* weights = nullptr, u8* model_face = nullptr) {
     std::set<size_t> seen;
     std::vector<size_t> work{start};
     std::map<size_t, int> weight_at; // a case's: the weight's register before its switch
@@ -106,8 +106,14 @@ void patch_program(Bytes& b, size_t start, ConvertStats& st, const Scene& scene,
     std::map<size_t, Turned> turned_at;
     // Scene::wheel_face: the face set the last wheel-face switch on a path asked for (-1: none yet).
     std::map<size_t, int> face_at;
+    // The face the draws after a path cull: 1 or 2 (GT4R starts at face 2, the face the shared engine culls).
+    std::map<size_t, int> culled_at;
+    struct DrawAt {
+        size_t pc, size;
+        int culled;
+    };
     std::vector<std::pair<size_t, size_t>> inside; // Scene::only_inside: the constructs kept
-    std::vector<std::pair<size_t, size_t>> draws;  // the commands that draw: place, size
+    std::vector<DrawAt> draws;                     // the commands that draw: place, size, the face they cull
     const ByteSpan d(b);
     auto need = [&](size_t o, size_t n) {
         if (o > b.size() || b.size() - o < n) throw FormatError("MDLS draw program runs past the block");
@@ -119,6 +125,7 @@ void patch_program(Bytes& b, size_t start, ConvertStats& st, const Scene& scene,
         bool hidden = hidden_at.count(pc) ? hidden_at[pc] : false;
         Turned turned = turned_at.count(pc) ? turned_at[pc] : Turned{};
         int face = face_at.count(pc) ? face_at[pc] : -1;
+        int culled = culled_at.count(pc) ? culled_at[pc] : 2;
         while (seen.insert(pc).second) {
             need(pc, 1);
             const u8 op = b[pc];
@@ -143,6 +150,7 @@ void patch_program(Bytes& b, size_t start, ConvertStats& st, const Scene& scene,
                     hidden_at.emplace(work.back(), hidden);
                     turned_at.emplace(work.back(), case_turned);
                     face_at.emplace(work.back(), case_face);
+                    culled_at.emplace(work.back(), culled);
                 }
                 if (op == 0x06 && scene.only_inside >= 0 && id == u32(scene.only_inside) && n) {
                     // The construct: from its first case to where the jump after the table leads.
@@ -181,7 +189,7 @@ void patch_program(Bytes& b, size_t start, ConvertStats& st, const Scene& scene,
                 for (u32 k = 0; k < n; ++k) {
                     work.push_back(size_t(s64(a + 17 + 2 * k) + s16_at(d, a + 17 + 2 * k)));
                     weight_at.emplace(work.back(), weight), hidden_at.emplace(work.back(), hidden), turned_at.emplace(work.back(), turned);
-                    face_at.emplace(work.back(), face);
+                    face_at.emplace(work.back(), face), culled_at.emplace(work.back(), culled);
                 }
                 if (n) break;
                 pc = a + 17;
@@ -203,7 +211,7 @@ void patch_program(Bytes& b, size_t start, ConvertStats& st, const Scene& scene,
                 need(skip, 2);
                 work.push_back(size_t(s64(skip) + s16_at(d, skip)));
                 weight_at.emplace(work.back(), weight), hidden_at.emplace(work.back(), hidden), turned_at.emplace(work.back(), turned);
-                face_at.emplace(work.back(), face);
+                face_at.emplace(work.back(), face), culled_at.emplace(work.back(), culled);
                 pc = skip + 2;
                 continue;
             }
@@ -220,7 +228,6 @@ void patch_program(Bytes& b, size_t start, ConvertStats& st, const Scene& scene,
                 pc = a + size_t(n);
                 continue;
             }
-            if (op == 0x02 || op == 0x03 || op == 0x04 || op == 0x05 || op == 0x35) draws.emplace_back(pc, size_t(n) + 1);
             if (by_registers && op == 0x54) {
                 const u32 r = rd16(d, a + 6);
                 float alpha = 0;
@@ -245,6 +252,10 @@ void patch_program(Bytes& b, size_t start, ConvertStats& st, const Scene& scene,
                 pc = a + size_t(n);
                 continue;
             }
+            if (is_draw) draws.push_back({pc, size_t(n) + 1, culled});
+            if (op == 0x40) culled = 3 - culled; // switch the face that is culled
+            else if (op == 0x4E) culled = 2;     // cull face 2 (the back face the engine culls)
+            else if (op == 0x4F) culled = 1;     // cull face 1
             if (op == 0x4C) weight = int(rd16(d, a));
             else if (const int cell = car_value_callback(d, op, a); cell >= 0) weight = cell;
             if (weights && weight >= 0) { // (the register each shape drawn has its weight from)
@@ -272,12 +283,17 @@ void patch_program(Bytes& b, size_t start, ConvertStats& st, const Scene& scene,
             pc = a + size_t(n);
         }
     }
-    if (scene.only_inside >= 0)
-        for (const auto& [at, size] : draws) {
+    for (const DrawAt& draw : draws) {
+        if (scene.only_inside >= 0) {
             bool keep = false;
-            for (const auto& [lo, hi] : inside) keep |= at >= lo && at < hi;
-            if (!keep) std::fill(b.begin() + ptrdiff_t(at), b.begin() + ptrdiff_t(at + size), kNop);
+            for (const auto& [lo, hi] : inside) keep |= draw.pc >= lo && draw.pc < hi;
+            if (!keep) {
+                std::fill(b.begin() + ptrdiff_t(draw.pc), b.begin() + ptrdiff_t(draw.pc + draw.size), kNop);
+                continue;
+            }
         }
+        if (model_face) *model_face |= draw.culled == 1 ? kCullFace1 : kCullFace2;
+    }
 }
 
 // The program from `start` copied to the end of `b` with GT4's factor commands as GTM1's: 0x56 (the draw's factors,
@@ -675,8 +691,9 @@ std::vector<bool> blended_shapes(ByteSpan src, const Header& h) {
 }
 } // namespace
 
-Bytes to_gtm1(ByteSpan mdls, ConvertStats* stats, const Scene& scene) {
+Bytes to_gtm1(ByteSpan mdls, ConvertStats* stats, const Scene& scene, std::vector<u8>* model_faces) {
     const Header h = read_header(mdls);
+    if (model_faces) model_faces->assign(h.models, 0);
     ConvertStats local;
     ConvertStats& st = stats ? *stats : local;
     const ByteSpan src = mdls.first(h.size);
@@ -695,7 +712,8 @@ Bytes to_gtm1(ByteSpan mdls, ConvertStats* stats, const Scene& scene) {
     for (u32 i = 0; i < h.models; ++i) {
         programs[i] = rd32(src, h.model_table + 0x28 * size_t(i) + 0x18);
         if (programs[i] && wanted[i])
-            patch_program(out, programs[i], st, scene, blended, some ? &wanted_shapes : nullptr, scene.morph_weights.empty() ? nullptr : &weight_of);
+            patch_program(out, programs[i], st, scene, blended, some ? &wanted_shapes : nullptr,
+                          scene.morph_weights.empty() ? nullptr : &weight_of, model_faces ? &(*model_faces)[i] : nullptr);
     }
 
     // Shapes: GTM1's chunk layout, +0x04 the scale of packed positions. A shape with packed data
@@ -836,12 +854,18 @@ Bytes to_gtm1(ByteSpan mdls, ConvertStats* stats, const Scene& scene) {
     return out;
 }
 
+void reverse_winding(gt3r::scene::Model& m) {
+    for (gt3r::scene::Mesh& mesh : m.meshes)
+        for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3) std::swap(mesh.indices[i + 1], mesh.indices[i + 2]);
+}
+
 gt3r::scene::Model build_model(ByteSpan mdls, const gt3r::gtm1::Options& opt, const Scene& scene, const std::string& name) {
     const Bytes block = to_gtm1(mdls, nullptr, scene);
     return gt3r::gtm1::decode_gtm1(block, opt, name);
 }
 
-Converted::Converted(ByteSpan mdls, const Scene& scene, gt3r::gtm1::SharedBuilds* shared) : block_(to_gtm1(mdls, nullptr, scene)), cache_(shared) {}
+Converted::Converted(ByteSpan mdls, const Scene& scene, gt3r::gtm1::SharedBuilds* shared)
+    : faces_(), block_(to_gtm1(mdls, nullptr, scene, &faces_)), cache_(shared) {}
 
 gt3r::scene::Model Converted::build(gt3r::gtm1::Options opt, const std::string& name) {
     opt.cache = &cache_;

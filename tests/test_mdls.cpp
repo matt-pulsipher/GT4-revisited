@@ -112,6 +112,35 @@ bool same_model(const gt3r::scene::Model& a, const gt3r::scene::Model& b) {
 
 } // namespace
 
+TEST(mdls_cull_faces) {
+    // The face a model's draws cull, by the program: it starts at face 2 (the shared engine's back face); 0x4E and 0x4F
+    // set it, 0x40 switches it. In the made-up set the draw comes after a face command (make_set: 0x4F at 0x11C).
+    const auto set_with = [](u8 face) {
+        Bytes b = make_set();
+        b[0x11C] = face;
+        return b;
+    };
+    const auto faces_of = [](const Bytes& set) {
+        std::vector<u8> faces;
+        mdls::to_gtm1(set, nullptr, {}, &faces);
+        return faces.size() == 1 ? faces[0] : u8(0);
+    };
+    CHECK(faces_of(set_with(0x4F)) == mdls::kCullFace1);
+    CHECK(faces_of(set_with(0x4E)) == mdls::kCullFace2);
+    CHECK(faces_of(set_with(0x40)) == mdls::kCullFace1); // switched from face 2
+    CHECK(faces_of(set_with(0x38)) == mdls::kCullFace2); // no command: the back face
+    // A model culling face 1 is drawn with its triangles reversed.
+    const mdls::Converted converted(set_with(0x4F), mdls::Scene{});
+    CHECK(converted.cull_faces(0) == mdls::kCullFace1 && converted.cull_faces(1) == 0);
+    gt3r::scene::Model m;
+    gt3r::scene::Mesh mesh;
+    mesh.indices = {0, 1, 2, 3, 4, 5, 6};
+    m.meshes.push_back(mesh);
+    mdls::reverse_winding(m);
+    const std::vector<u32> reversed{0, 2, 1, 3, 5, 4, 6};
+    CHECK(m.meshes[0].indices == reversed);
+}
+
 TEST(mdls_becomes_gtm1) {
     const Bytes set = make_set();
     CHECK(mdls::is_mdls(set));

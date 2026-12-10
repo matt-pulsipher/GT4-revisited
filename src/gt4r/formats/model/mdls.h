@@ -150,7 +150,18 @@ constexpr int kWheelFaceSlot = 2;
 // texture sets as `scene` says. Throws FormatError.
 // A reflection pass drawn with the program's constant factors (command 0x57: C0 = 1, C1 = 0) has C1 = -0
 // (std::signbit); the others C0 = 1, C1 = +0, where the game takes the draw's factors.
-Bytes to_gtm1(ByteSpan mdls, ConvertStats* stats = nullptr, const Scene& scene = {});
+// 'model_faces': per model, the faces its draws cull (kCullFace1, kCullFace2; 0 no draws), see below.
+Bytes to_gtm1(ByteSpan mdls, ConvertStats* stats = nullptr, const Scene& scene = {}, std::vector<u8>* model_faces = nullptr);
+
+// The faces a model's draws cull, by its program: bit 0 face 1, bit 1 face 2. GT4R starts a program at face 2, the face the
+// shared engine's back-face culling removes (the side the triangles' winding does not show); 0x40 switches the face, 0x4E sets
+// it to face 2 and 0x4F to face 1.
+constexpr u8 kCullFace1 = 1, kCullFace2 = 2;
+
+// Reverses every triangle's winding (swaps its last two vertices), so the shared engine's back-face culling removes the other
+// side: a model whose draws cull face 1 is drawn with the face the game asks for, as car_visual.cpp's mirror_z does for a
+// mirrored wheel.
+void reverse_winding(gt3r::scene::Model& m);
 
 // The set's draw of its models (all, or one) through the shared decoder.
 struct Options {
@@ -173,8 +184,12 @@ public:
     Converted(const Converted&) = delete; // (the cache knows the block by its place)
     Converted& operator=(const Converted&) = delete;
     gt3r::scene::Model build(gt3r::gtm1::Options opt, const std::string& name);
+    // The faces model 'model' draws cull (kCullFace1, kCullFace2; 0 none); reverse_winding draws a model culling face 1
+    // with the face the game asks for.
+    u8 cull_faces(u32 model) const { return model < faces_.size() ? faces_[model] : 0; }
 
 private:
+    std::vector<u8> faces_;
     const Bytes block_;
     gt3r::gtm1::BuildCache cache_; // of block_'s bytes: gone before them
 };
