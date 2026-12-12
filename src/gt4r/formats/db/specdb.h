@@ -130,6 +130,7 @@ public:
     // maker; set them before anything is read.
     void set_makers(std::map<int, std::string> makers) { makers_ = std::move(makers); }
     const std::map<int, std::string>& makers() const { return makers_; }
+    const std::map<int, std::string>& tuners() const { return tuners_; } // (a car file's maker may name one: "Nismo")
     // The program's tuners and countries (menu::ProgramTables) beside its makers: what the mods' makers are numbered after.
     void set_names(std::map<int, std::string> makers, std::map<int, std::string> tuners, std::map<int, std::string> countries) {
         makers_ = std::move(makers), tuners_ = std::move(tuners), countries_ = std::move(countries);

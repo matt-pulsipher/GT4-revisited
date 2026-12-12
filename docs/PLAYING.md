@@ -331,7 +331,8 @@ and what is different; the file format is GT3 Revisited's (its MODDING.md, "Addi
 [car]
 label = my_coupe_26          ; a-z, 0-9 and _, at most 40; not a car of the disc
 name = My Coupe `26          ; as the menus and the race show it
-maker = Mazda                ; a maker of the game: its dealer sells the car (else the donor's maker)
+maker = Mazda                ; a maker of the game: its dealer sells the car (else the donor's maker); or a tuner
+                             ;   with complete cars (Spoon, HPA, Nismo, Mugen, TRD...): sold among its cars
 year = 2026
 price = 31500                ; credits (the donor's when left out)
 category = tuning            ; normal | racing | tuning | concept

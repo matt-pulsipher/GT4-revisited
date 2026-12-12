@@ -406,6 +406,15 @@ u32 mod_row_id(std::string_view car_label, std::string_view table, u32 n) {
     return 0x40000000u | (h & 0x3FFFFFFFu);
 }
 
+// The program's tuner a car file's `maker` names (case, spaces, dashes, dots and underscores aside): "Nismo", "TRD", "Mugen".
+static std::optional<int> tuner_named(const std::map<int, std::string>& tuners, std::string_view name) {
+    const std::string want = maker_match_key(name);
+    if (want.empty()) return std::nullopt;
+    for (const auto& [n, key] : tuners)
+        if (maker_match_key(key) == want) return n;
+    return std::nullopt;
+}
+
 // ---- building -----------------------------------------------------------------------------------------------------
 
 struct ModCarBuilder {
@@ -897,6 +906,16 @@ bool ModCarBuilder::add(const ModCarDef& d, ModCarStatus& st) {
             // A mod's maker (mod_makers.h): its own numbers and country.
             put8(car, 0x0F, u32(mm->maker)), put8(car, 0x10, u32(mm->tuner));
             if (mm->country_number >= 0) put8(car, 0x0E, u32(mm->country_number));
+        } else if (const std::optional<int> tuner = tuner_named(db.tuners(), d.maker)) {
+            // A tuner of the game (Nismo, TRD, Mugen...): its dealer's page sells the car (the lists are by the brand, +0x10);
+            // the maker and country are those most of the disc's cars of that brand have (Nismo's: Nissan, Japan).
+            std::map<std::pair<u32, u32>, int> of;
+            for (size_t i = 0; i < cars->size(); ++i)
+                if (const ByteSpan r = cars->row_at(i); r.size() >= 0x18 && r[0x10] == u32(*tuner)) ++of[{r[0x0F], r[0x0E]}];
+            int most = 0;
+            for (const auto& [mc, n] : of)
+                if (n > most) put8(car, 0x0F, mc.first), put8(car, 0x0E, mc.second), most = n;
+            put8(car, 0x10, u32(*tuner));
         } else if (!makers.empty()) {
             st.warnings.push_back("[car] maker '" + d.maker + "' is not a maker of this game: the donor's is kept");
         }
@@ -1118,6 +1137,8 @@ bool ModCarBuilder::import(const ModCarDef& d, ModCarStatus& st) {
                             return a == w;
                         }())
                         put8(b, 0x0F, u32(n));
+            if (!d.maker.empty())
+                if (const std::optional<int> tuner = tuner_named(db.tuners(), d.maker)) put8(b, 0x10, u32(*tuner));
             if (!d.maker.empty())
                 if (const ModMakerDef* mm = db.mod_makers().named(d.maker)) {
                     put8(b, 0x0F, u32(mm->maker)), put8(b, 0x10, u32(mm->tuner));

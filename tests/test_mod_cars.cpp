@@ -415,6 +415,65 @@ TEST(mod_car_dealer_pages) {
     CHECK(items("NewCarData", "alfaromeo")->size() == alfa_new && (plymouth_new_before || items("NewCarData", "plymouth") == nullptr));
 }
 
+// `[car] maker` naming a tuner of the game (Nismo): the car is Nissan's, of Nismo's brand, on the Nismo dealer's list.
+TEST(mod_car_tuner_dealer) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("no Gran Turismo 4 disc");
+    auto menus_list = std::make_shared<std::string>();
+    std::unique_ptr<menu::Runtime> rt = menus_with(*disc, menus_list);
+    auto press = [&](std::initializer_list<menu::Key> keys) {
+        for (menu::Key k : keys) rt->key(k), rt->settle();
+    };
+    rt->game().card.has_game_data = true, rt->game().username = "Player";
+    rt->boot();
+    rt->start_project(rt->first_project());
+    rt->settle();
+    if (rt->current_page() && rt->current_page()->name == "MovieRoot") press({menu::Key::Start});
+    CHECK(rt->finished() && rt->advance());
+    rt->settle();
+    press({menu::Key::Down, menu::Key::Accept});
+    CHECK(rt->finished() && rt->wanted_project() == "gtmode" && rt->advance());
+    rt->settle();
+    const auto has = [&](const char* module, const std::string& key, const std::string& label) {
+        const std::vector<script::Value>* v = rt->vm().lookup(std::string("GTmodeProject::") + module + "::" + key + "_carlist").items();
+        return v && std::any_of(v->begin(), v->end(), [&](const script::Value& x) { return x.as_string() == label; });
+    };
+    // Every tuner with complete cars on the disc (CompleteCarData: the Tuners hall's dealers and Nismo, Mugen, TRD...): a car whose
+    // file's maker names it, made from the 350Z, is on that tuner's complete cars and on no maker's New cars.
+    static const char* const kTuners[] = {"amemiya", "amuse", "blitz", "hks", "hpa", "mines", "mugen", "nismo", "opera", "spoon",
+                                          "toms", "toyotamodellista", "trd", "trial", "tommykaira", "ruf"};
+    std::string list;
+    std::vector<std::string> tuners;
+    for (const char* k : kTuners) {
+        if (!rt->vm().lookup(std::string("GTmodeProject::CompleteCarData::") + k + "_carlist").items()) continue;
+        tuners.push_back(k);
+        const std::string label = std::string("gt4r_test_tuner_") + k;
+        list += write_car(label + ".ini", "[car]\nlabel = " + label + "\nname = Test " + k + "\nmaker = " + k + "\ndonor = _350z_eu_03\n");
+    }
+    std::printf("  tuners with complete cars:");
+    for (const std::string& k : tuners) std::printf(" %s", k.c_str());
+    std::printf("\n");
+    CHECK(tuners.size() >= 10);
+    *menus_list = list;
+    CHECK(menu::refresh_mod_cars(*rt).size() == tuners.size());
+    size_t ok = 0;
+    for (const std::string& k : tuners) {
+        const std::string label = "gt4r_test_tuner_" + k;
+        const bool on = has("CompleteCarData", k, label) && !has("NewCarData", "nissan", label) && !has("NewCarData", k, label);
+        if (on) ++ok;
+        else std::printf("  not on %s's complete cars only\n", k.c_str());
+    }
+    std::printf("  %zu of %zu tuners sell their mod car\n", ok, tuners.size());
+    CHECK(ok == tuners.size());
+    // A maker's car stays on its maker's New cars, on no tuner's list.
+    *menus_list = write_car("gt4r_test_plain_26.ini", "[car]\nlabel = gt4r_test_plain_26\nname = Plain Z\nmaker = Nissan\ndonor = _350z_eu_03\n");
+    CHECK(menu::refresh_mod_cars(*rt).size() == 1);
+    CHECK(has("NewCarData", "nissan", "gt4r_test_plain_26") && !has("CompleteCarData", "nismo", "gt4r_test_plain_26"));
+    *menus_list = "";
+    menu::refresh_mod_cars(*rt);
+    for (const std::string& k : tuners) CHECK(!has("CompleteCarData", k, "gt4r_test_tuner_" + k));
+}
+
 
 // A save with a mod car whose mod was removed: the place is kept as it was (vacant to the pages), the car driven too, and the
 // car is back with its mod.
@@ -707,3 +766,4 @@ TEST(mod_car_default_wheel) {
     db::SpecDb no_default = open_db(*disc, write_car("wheel_plain.ini", kCar));
     CHECK(race::mod_car_wheel(no_default, "gt4r_test_coupe_26").empty());
 }
+
