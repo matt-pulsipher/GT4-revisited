@@ -33,6 +33,7 @@
 #include <cstring>
 #include <ctime>
 #include <functional>
+#include <SDL3/SDL_hints.h>
 
 #if defined(__APPLE__)
 #include <dlfcn.h>
@@ -212,6 +213,8 @@ bool App::init(int argc, char** argv) {
         LOG_INFO("No window, no sound, no real input (--visible shows a scripted run)");
     }
 #ifdef SDL_PLATFORM_ANDROID
+    SDL_SetHint(SDL_HINT_AUDIO_DEVICE_STREAM_ROLE, "Game");
+    SDL_SetHint(SDL_HINT_ANDROID_LOW_LATENCY_AUDIO, "0");
     // Logitech wheels' force feedback (G29 in PS3 mode, G27, G25, Driving Force GT): Android plays none for them, so SDL's Logitech
     // driver talks to the wheel over USB itself (the player is asked to allow it; refused, the wheel steers without it).
     SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_LG4FF, "1");

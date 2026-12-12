@@ -27,7 +27,8 @@
         android:theme="@style/AppTheme"
         android:hardwareAccelerated="true"
         android:isGame="true"
-        android:appCategory="game">
+        android:appCategory="game"
+        android:allowAudioPlaybackCapture="true">
 
         <!-- The engine's activity code (engine/gt3r/android), under the game's own name -->
         <activity
