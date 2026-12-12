@@ -249,15 +249,18 @@ race display picture drawn larger than the original takes the original's place o
 liveries are not read.
 
 **Mod events** are `events/<name>.ini` files in a mod, in GT3 Revisited's format (its modding guide's "Adding events"). A
-series joins the end of a hall's list in Gran Turismo mode: the Professional Hall for a `league` naming "professional" or
-"pro" (`r/pro/pro`), the Extreme Hall for "extreme", else the Beginner Hall. It is a championship of its races
+series joins the end of the Gran Turismo mode list selected by `[event] league`: `beginner` (default), `professional`
+(`r/pro/pro` also works), `extreme`, `japanese`, `american`, `european`, `endurance`, `rally` or `dealer:<key>`.
+For example `league = dealer:ford` enables the Event button even if Ford has no events on the disc. In the event
+creator choose **Hall → One-make**, then **Dealer**. Placement does not restrict cars: set **Car rules** (`[entry] allowed`)
+and the opponents separately. Rally uses the game's A-Spec layout without a banner. Every destination supports a championship
 (`championship = yes`) or single races. The Mods screen lists each mod's events with their hall and number of races, or
 why one is not in the game, and what of its file this game does otherwise.
 
 - **The event**: `title`, `description` (the event's page), `picture` (its banner, 640 x 285 shown), `icon` (its ticket on
   the hall's page, 296 x 132 shown), `prizes` (credits by place), `bonus`, `points` (a championship's points by place; the
   game's 10, 6, 4, 3, 2, 1 without them) and `base` (a race of the disc whose rules fill what the file leaves out; without
-  one, the first race of the hall's first series: the Sunday Cup's, the Clubman Cup's or the GT All Stars'). There is no
+  one, the Clubman Cup in Professional, GT All Stars in Extreme and the Sunday Cup elsewhere). There is no
   entry fee, as for the game's own events. `prize_cars`: the first car is the event's prize, given on the map's present
   page once the event is won, as the game's own events' cars are (this game has no roulette of prize cars).
 - **`[entry]`**: `license` (this game has no R license: R asks for the S license), `drivetrain`, `aspiration`, `cars`

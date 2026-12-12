@@ -81,6 +81,79 @@ TEST(mod_event_halls) {
     CHECK(db::mod_event_hall("Extreme") == db::ModEventHall::Extreme);
 }
 
+TEST(disc_mod_event_destinations) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+    struct Destination { std::string league, list, prefix; };
+    const std::vector<Destination> destinations{
+             {"japanese", "JapaneseRaceEvents", "jp"}, {"american", "AmericanRaceEvents", "us"},
+             {"european", "EuropeanRaceEvents", "eu"}, {"endurance", "EnduranceEvents", "en"},
+             {"rally", "RallyEvents", "rh"}, {"dealer:nissan", "nissanEvents", "jp"}, {"dealer:ford", "fordEvents", "jp"}};
+    auto enter = [&](const Destination& dest, bool championship) {
+        ModEventFlow m(*disc, "cup", "[event]\ntitle = Cup\nleague = " + dest.league +
+                       "\nchampionship = " + (championship ? "yes" : "no") + "\n[field]\nopponents = civic_sir2_92\n"
+                       "[race1]\ncourse = tsukuba\nlaps = 1\n[race2]\ncourse = mini\nlaps = 1\n");
+        CHECK(m.f->gt_mode_with_a_car());
+        auto& vm = m.f->rt->vm();
+        const std::string stem = dest.prefix + "_x_m_cup";
+        const std::string base = stem + (championship ? "_02" : "_00");
+        const Value code[] = {Value::string(base + "00")};
+        const Value title[] = {Value::string(dest.list)};
+        const Value page = vm.lookup("GTmodeProject::EventData::" + dest.list);
+        const Value all = vm.lookup("GTmodeProject::EventData::AllEvents");
+        CHECK(page.items() && page.items()->size() >= 2 && all.items());
+        if (!page.items() || page.items()->size() < 2 || !all.items()) return;
+        const auto key = vm.call(vm.lookup("GTmodeProject::getEventTitle"), title).to_string();
+        CHECK(key == page.items()->front().to_string());
+        CHECK(vm.attribute(page.items()->back(), "race_code").to_string() == code[0].to_string());
+        size_t copies = 0;
+        for (const Value& list : *all.items())
+            if (list.items())
+                for (size_t j = 1; j < list.items()->size(); ++j)
+                    if (vm.attribute((*list.items())[j], "race_code").to_string() == code[0].to_string()) ++copies;
+        CHECK(copies == 1);
+        CHECK(vm.call(vm.lookup("GTmodeProject::isChampionship"), code).truthy() == championship);
+        CHECK(!m.row(base + "01").empty() && !m.row(base + "02").empty());
+        const auto& events = menu::natives_of(*m.f->rt)->db().db->mod_events();
+        const auto flyer = events.picture("piece/event_flyer/ts_" + stem + ".img");
+        CHECK(flyer && disc->volume().find(flyer->disc));
+        Flow& f = *m.f;
+        if (dest.league == "endurance") {
+            f.rt->game().race_units.fill(2); // first place in the disc events: unlock Endurance
+            CHECK(menu::completion_permille(*f.rt) >= 250);
+        }
+        if (dest.league.starts_with("dealer:")) {
+            f.map_focus(dest.league == "dealer:ford" ? "DealerUSA" : "DealerJapan");
+            f.press({menu::Key::Accept});
+            CHECK(f.focus_on(dest.league.substr(7)));
+            f.press({menu::Key::Accept});
+            CHECK(f.page() == "DealerRoot" && f.focus_on("Event"));
+        } else {
+            f.map_focus(key == "EnduranceHall" ? "Endurance" : key == "RallyHall" ? "Rally" : key);
+        }
+        f.press({menu::Key::Accept});
+        CHECK(f.page() == "EventHallRoot");
+        if (f.page() == "EventHallRoot") {
+            for (size_t j = 2; j < page.items()->size(); ++j) f.press({menu::Key::Down});
+            f.press({menu::Key::Accept});
+            CHECK(f.page() == "EventInfoDialog" && f.text_of("label") == "Cup");
+        }
+        std::printf("  %s -> %s (%s): %s, AllEvents x%zu, %s [%s]\n", dest.league.c_str(), dest.list.c_str(), key.c_str(),
+                    stem.c_str(), copies, f.page().c_str(), f.text_of("label").c_str());
+        for (int i = 0; i < 6 && !f.rt->race_request(); ++i) f.press({menu::Key::Accept});
+        const auto request = f.rt->race_request();
+        std::printf("    %s: %s\n", request ? request->sequence.c_str() : f.page().c_str(),
+                    request ? request->race.c_str() : f.text_of("message").c_str());
+        CHECK(request && request->sequence == (championship ? "championship" : "solo_event") &&
+              request->race == base + (championship ? "00" : "01"));
+        CHECK(f.clean());
+    };
+    for (const Destination& dest : destinations) {
+        enter(dest, true);
+        enter(dest, false);
+    }
+}
+
 // The entry rules in this game's numbering (getNeedDrivetrain 1 FR, 2 FF; no R license), the league's hall, and a single
 // race's win kept (wonRace), as a championship's are.
 TEST(disc_mod_event_rules_and_single_race_record) {

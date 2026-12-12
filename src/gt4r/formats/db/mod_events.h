@@ -5,7 +5,7 @@
 // them.
 //
 // What the database adds: a RACE row for each race, cloned from a base race of the disc (the file's `base` when the disc has
-// it, else the first race of the hall's first series: the Sunday Cup's, the Clubman Cup's, the GT All Stars') with the
+// it, else a default race from the Sunday Cup, Clubman Cup or GT All Stars) with the
 // course, laps, field size, prizes, entry rules and the drivers' pace, tire wear and catch-up written over it, labelled
 // `<series>_<count><round>` (`<series>_00NN` for single races, `<series>_<CC>NN` with its own `<series>_<CC>00` for a
 // championship of `CC` races, as `race_util.ad` and `series_race_count` read the count from those two digits), and the race's
@@ -24,10 +24,10 @@
 
 namespace gt4r::db {
 
-// The hall a file's `league` lists the event in: "extreme" names the Extreme Hall, "professional" (or a GT3 Revisited file's
-// "r/pro/pro") the Professional Hall, anything else ("r/beginner/beginner", "r/amateur/amateur", none) the Beginner Hall.
-enum class ModEventHall { Beginner, Professional, Extreme };
+enum class ModEventHall { Beginner, Professional, Extreme, Japanese, American, European, Endurance, Rally, Dealer };
 ModEventHall mod_event_hall(const std::string& league);
+std::string mod_event_destination(const std::string& league);
+std::string mod_event_list(const std::string& league);
 
 struct ModEventStatus {
     std::string mod, file, series, error; // error empty: loaded
@@ -84,7 +84,7 @@ private:
 
 // What the Event creator (app/screen_event_creator.cpp) writes and offers.
 
-// The `league` a hall is written as: "r/beginner/beginner", "professional", "extreme".
+// For Dealer append the dealer key to "dealer:".
 const char* mod_event_league(ModEventHall h);
 // A file name made from a title: lower-case letters, digits and '_', at most 32 ("event" for none).
 std::string mod_event_id(const std::string& title);

@@ -1029,9 +1029,7 @@ private:
             std::string name = s ? s->title : e.file.substr(e.file.find_last_of("/\\") + 1);
             std::string where = e.error;
             if (s) {
-                const db::ModEventHall h = db::mod_event_hall(s->league);
-                where = std::string("in the ") + (h == db::ModEventHall::Extreme ? "Extreme" : h == db::ModEventHall::Professional ? "Professional" : "Beginner") +
-                        " Hall, " + count_text(s->races.size(), "race", "races");
+                where = db::mod_event_destination(s->league) + ", " + count_text(s->races.size(), "race", "races");
             }
             rows_.info(name, e.loaded() && !e.warnings.empty() ? where + "; " + e.warnings.front() : where);
             if (e.loaded())

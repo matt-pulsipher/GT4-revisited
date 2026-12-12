@@ -78,7 +78,7 @@ std::optional<u32> fitting_part(const std::optional<Bytes>& fits, int type, int 
 constexpr u32 kDefaultPartsTable = 0x24;
 constexpr size_t kMaxPool = 32;
 
-// The first race of the hall's first series: the base of an event that names none (or one this disc lacks).
+// Use the Sunday Cup for destinations with no dedicated template.
 const char* hall_base(ModEventHall h) {
     return h == ModEventHall::Professional ? "pr_clubman_0001" : h == ModEventHall::Extreme ? "ex_gtallstar_1001" : "am_sunday_0001";
 }
@@ -88,13 +88,32 @@ std::string slug(std::string s) {
     return s;
 }
 
-const char* league_prefix(const std::string& league) {
-    const ModEventHall h = mod_event_hall(league);
-    return h == ModEventHall::Professional ? "pr" : h == ModEventHall::Extreme ? "ex" : "am";
+// EventCourseRoot chooses the layout by prefix, not the dealer's nationality.
+struct Hall {
+    const char *league, *title, *list, *prefix;
+};
+constexpr Hall halls[] = {
+    {"r/beginner/beginner", "Beginner Hall", "BeginnerHallEvents", "am"},
+    {"professional", "Professional Hall", "ProfessionalHallEvents", "pr"},
+    {"extreme", "Extreme Hall", "ExtremeHallEvents", "ex"},
+    {"japanese", "Japanese Events", "JapaneseRaceEvents", "jp"},
+    {"american", "American Events", "AmericanRaceEvents", "us"},
+    {"european", "European Events", "EuropeanRaceEvents", "eu"},
+    {"endurance", "Endurance", "EnduranceEvents", "en"},
+    {"rally", "Rally", "RallyEvents", "rh"},
+    {"dealer:", "One-make", "", "jp"},
+};
+static_assert(std::size(halls) == size_t(ModEventHall::Dealer) + 1);
+
+std::string dealer_key(const std::string& league) {
+    std::string key = league.substr(7);
+    for (char& c : key) c = char(std::tolower(static_cast<unsigned char>(c)));
+    return key;
 }
 
 const char* league_standin_flyer(const std::string& league) {
     const ModEventHall h = mod_event_hall(league);
+    if (h >= ModEventHall::Japanese) return "piece/event_flyer/ts_jp_nissan_gtr.img";
     return h == ModEventHall::Professional ? "piece/event_flyer/pr_clubman.img"
            : h == ModEventHall::Extreme    ? "piece/event_flyer/ex_gtallstar.img"
                                            : "piece/event_flyer/am_sunday.img";
@@ -107,8 +126,7 @@ std::string resolve_mod_asset(const std::string& ini_file, const std::string& re
 }
 
 std::string series_stem(const std::string& league, const std::string& mod, const std::string& id) {
-    // Prefix with the league's two-letter code ("am", "pr", "ex") so EventCourseRoot enables FG1 (flyer + title + info).
-    std::string s = std::string(league_prefix(league)) + "_x_" + slug(mod) + "_" + slug(id);
+    std::string s = std::string(halls[size_t(mod_event_hall(league))].prefix) + "_x_" + slug(mod) + "_" + slug(id);
     if (s.size() > kMaxSeriesStem) {
         char tail[16];
         std::snprintf(tail, sizeof tail, "_%07x", mod_row_id(s, "SERIES", 0) & 0x0FFFFFFFu);
@@ -124,6 +142,9 @@ std::string series_stem(const std::string& league, const std::string& mod, const
 ModEventHall mod_event_hall(const std::string& league) {
     std::string l = league;
     for (char& c : l) c = char(std::tolower(static_cast<unsigned char>(c)));
+    if (l.rfind("dealer:", 0) == 0) return ModEventHall::Dealer;
+    for (size_t i = 0; i < std::size(halls); ++i)
+        if (l == halls[i].league) return ModEventHall(i);
     if (l.find("extreme") != std::string::npos) return ModEventHall::Extreme;
     if (l.find("pro") != std::string::npos) return ModEventHall::Professional; // "professional", or a GT3 file's "r/pro/pro"
     return ModEventHall::Beginner;
@@ -212,12 +233,19 @@ ModEvents ModEvents::build(SpecDb& db, std::string_view list) {
             fail(error);
             continue;
         }
+        if (mod_event_hall(def->league) == ModEventHall::Dealer) {
+            const std::string key = dealer_key(def->league);
+            if (key.empty() || key.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_") != std::string::npos) {
+                fail("league = dealer:<key> needs a dealer key");
+                continue;
+            }
+        }
         st.series = series_stem(def->league, mod, id);
         if (def->license > 5) st.warnings.push_back("this game has no R license: the event asks for the S license");
-        // The base race: the file's, else the hall's first race.
+        // The base race: the file's, else the default template.
         std::optional<u32> base = races->id(def->base);
         if (!base) {
-            if (!def->base.empty()) st.warnings.push_back("this disc has no race " + def->base + ": the hall's first race is the base");
+            if (!def->base.empty()) st.warnings.push_back("this disc has no race " + def->base + ": using the default base race");
             base = races->id(hall_base(mod_event_hall(def->league)));
         }
         if (!base) base = races->id("am_sunday_0001");
@@ -473,14 +501,26 @@ const ModRaceRules* ModEvents::rules(const std::string& race) const {
 std::optional<ModPicture> ModEvents::picture(std::string_view path) const {
     while (!path.empty() && path.front() == '/') path.remove_prefix(1);
     for (const ModEventSeries& s : series_) {
-        if (path == "piece/event_flyer/" + s.series + ".img") return ModPicture{s.flyer_disc, s.picture};
-        if (!s.icon.empty() && path == "image/gtmode/event/ticket/" + s.series + ".png") return ModPicture{"", s.icon};
+        if (path == "piece/event_flyer/" + s.series + ".img" || path == "piece/event_flyer/ts_" + s.series + ".img")
+            return ModPicture{s.flyer_disc, s.picture};
+        if (!s.icon.empty() && (path == "image/gtmode/event/ticket/" + s.series + ".png" ||
+                                path == "image/gtmode/event/ticket/ts_" + s.series + ".png")) return ModPicture{"", s.icon};
     }
     return std::nullopt;
 }
 
 const char* mod_event_league(ModEventHall h) {
-    return h == ModEventHall::Professional ? "professional" : h == ModEventHall::Extreme ? "extreme" : "r/beginner/beginner";
+    return halls[size_t(h)].league;
+}
+
+std::string mod_event_destination(const std::string& league) {
+    const auto h = mod_event_hall(league);
+    return h == ModEventHall::Dealer ? "One-make: " + dealer_key(league) : halls[size_t(h)].title;
+}
+
+std::string mod_event_list(const std::string& league) {
+    const auto h = mod_event_hall(league);
+    return h == ModEventHall::Dealer ? dealer_key(league) + "Events" : halls[size_t(h)].list;
 }
 
 std::string mod_event_id(const std::string& title) {
