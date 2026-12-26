@@ -1,7 +1,7 @@
 #pragma once
 
 // Gran Turismo 4's suspended races on disk, mirroring the shared engine's race/suspend_saves.h over GT4's GT4SUSP1
-// probe (race/suspend_checkpoint.h). Manual ("Suspend & exit") and background (app close / mobile backgrounding) saves
+// probe (race/suspend_checkpoint.h). Manual (the pause's SUSPEND) and background (app close / mobile backgrounding) saves
 // live in separate slots per disc so a background save never replaces the player's own. A run keeps its id across every
 // suspend and resume (GRTX::run_id), so its newest save is offered once and ending/deleting the run clears all of its
 // saves. The caller sets WriteMetadata::generation to *store(kind).next_generation() before writing.
