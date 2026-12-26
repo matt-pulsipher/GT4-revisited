@@ -6,6 +6,7 @@
 #include "gt4r/app/presence.h"
 #include "gt4r/app/updates.h"
 
+#include "gt4r/base/memory_usage.h"
 #include "gt4r/formats/course/course_recipe.h"
 #include "gt4r/input/player_controls.h"
 #include "gt4r/menu/game.h"
@@ -44,9 +45,6 @@
 
 #if defined(__APPLE__)
 #include <dlfcn.h>
-#include <mach/mach.h>
-#elif defined(__linux__)
-#include <unistd.h>
 #endif
 
 namespace gt4r {
@@ -83,23 +81,6 @@ const SDL_DialogFileFilter kDiscFilters[] = {
     {"All files", "*"},
 };
 #endif
-
-// The process's resident memory in bytes (0 where it is not read).
-size_t resident_bytes() {
-#if defined(__APPLE__)
-    mach_task_basic_info info{};
-    mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
-    if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, reinterpret_cast<task_info_t>(&info), &count) == KERN_SUCCESS) return size_t(info.resident_size);
-#elif defined(__linux__)
-    if (std::FILE* f = std::fopen("/proc/self/statm", "r")) {
-        unsigned long pages = 0, resident = 0;
-        const int n = std::fscanf(f, "%lu %lu", &pages, &resident);
-        std::fclose(f);
-        if (n == 2) return size_t(resident) * size_t(sysconf(_SC_PAGESIZE));
-    }
-#endif
-    return 0;
-}
 
 // A scripted run keeps its pace when its window is hidden or covered: on macOS the system
 // otherwise stretches a background app's sleeps (App Nap), by seconds at a time, and the run's
@@ -143,7 +124,7 @@ void free_unpresented_memory(const gt3r::render::GpuContext& gpu) {
 
 } // namespace
 
-double App::resident_mb() { return double(resident_bytes()) / (1024.0 * 1024.0); }
+double App::resident_mb() { return double(memory::resident_bytes()) / (1024.0 * 1024.0); }
 
 bool started_by_launcher() { return launcher_flag(SDL_getenv("RECOMPLAUNCHER")); }
 
@@ -407,6 +388,8 @@ bool App::init(int argc, char** argv) {
     thermal_start();
     apply_frame_limit();
     log_display();
+    LOG_INFO("Memory at startup: %s", memory::usage().c_str());
+    last_memory_ns_ = SDL_GetTicksNS();
 
     input::register_extra_controls(); // (Nitrous: its default goes into the layouts the bindings are made from)
     input::register_original_race_copy();
@@ -1066,6 +1049,7 @@ SDL_AppResult App::iterate() {
     if (gpu_ && std::strstr(SDL_GetError(), "DEVICE_LOST")) {
         gt3r::flight_recorder::record("gpu", "device lost");
         LOG_ERROR("The graphics device was lost: %s", SDL_GetError());
+        LOG_ERROR("Memory at device loss: %s", memory::usage().c_str());
         gt3r::platform::log_recent_events();
         if (!scripted_) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, kAppName, "The graphics driver stopped responding, so the game has to close.", window_);
         return SDL_APP_FAILURE;
@@ -1095,8 +1079,19 @@ SDL_AppResult App::iterate() {
     }
     if (double(end_ticks_ - before_present) / 1e6 > 250) LOG_WARN("Frame %d: presenting took %.0f ms", frame_, double(end_ticks_ - before_present) / 1e6);
     if (double(before_present - now) / 1e6 > 250) LOG_WARN("Frame %d: its work took %.0f ms", frame_, double(before_present - now) / 1e6);
+    // Include the race's render targets and uploads in the reading after the load.
+    if (race_loading_ || end_ticks_ - last_memory_ns_ >= 15'000'000'000ull) {
+        LOG_INFO("Memory%s: %s", race_loading_ ? " after race load" : "", memory::usage().c_str());
+        race_loading_ = false;
+        last_memory_ns_ = end_ticks_;
+    }
     if (quit_ && benchmark_ && !benchmark_->valid()) return SDL_APP_FAILURE; // (the result is still written: shutdown)
     return quit_ ? SDL_APP_SUCCESS : SDL_APP_CONTINUE;
+}
+
+void App::begin_race_load(const std::string& course) {
+    LOG_INFO("Memory entering %s: %s", course.c_str(), memory::usage().c_str());
+    race_loading_ = true;
 }
 
 bool App::screen_takes_touch(const SDL_Event& local) const {
@@ -1216,7 +1211,7 @@ void App::write_stats(double frame_ms) {
     if (frame_ % 60 != 0 || !stats_frames_) return;
     if (std::FILE* f = std::fopen(stats_path_.c_str(), "a")) {
         std::fprintf(f, "%d %.1f %.2f %.2f %.1f", frame_, double(SDL_GetTicksNS() - start_ticks_) / 1e9, stats_ms_ / stats_frames_, stats_max_,
-                     double(resident_bytes()) / (1024.0 * 1024.0));
+                     resident_mb());
         if (run_.windowless) std::fprintf(f, " %.2f", stats_wait_ms_ / stats_frames_);
         std::fprintf(f, "\n");
         std::fclose(f);
