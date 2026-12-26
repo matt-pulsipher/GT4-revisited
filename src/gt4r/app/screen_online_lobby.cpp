@@ -129,10 +129,10 @@ public:
 private:
     // The lobby's pages, then ours.
     struct Page {
-        enum : int { Start = kPageStart, Lobby = kPageLobby, Cars = kFirstSidePage, Courses, Rules, Tires, Tuning, Cpu, Assists };
+        enum : int { Start = kPageStart, Lobby = kPageLobby, Cars = kFirstSidePage, Courses, Rules, Tires, Tuning, Cpu, Assists, Grid };
     };
     // Our rows of the lobby page.
-    enum Row { kCpu, kWear, kBoost, kRules, kAllowedTires, kCar, kColor, kTires, kTuning, kGearbox, kAsm, kTcs, kAssists };
+    enum Row { kCpu, kWear, kBoost, kRules, kAllowedTires, kCar, kColor, kTires, kTuning, kGearbox, kAsm, kTcs, kAssists, kGridOrder };
     enum StartRow { kStartAsm, kStartTcs };
 
     // ---- The disc and the saved game.
@@ -274,6 +274,7 @@ private:
         if (page_ != Page::Start && page_ != Page::Cars && page_ != Page::Courses)
             for (net::Lobby::Offer& o : l.offers()) prompts_.push_back(std::move(o));
         for (const net::Lobby::Fetched& f : l.take_fetched()) downloaded(f);
+        if (l.active() && l.host() && fill_grid_order()) announce(); // (players came or left)
         // (Scripted runs: GT4R_LOBBY_CODEFILE=<file> gets the host's code.)
         if (static const char* code_file = std::getenv("GT4R_LOBBY_CODEFILE"); code_file && *code_file && !code_written_ && l.host() &&
                                                                                !l.session().code().empty()) {
@@ -310,8 +311,8 @@ private:
     // ---- The lobby page.
 
     Layout lobby_layout() const override {
-        if (saved_assists_) return {{kCpu}, {kWear, kBoost, kRules, kAllowedTires}, {kCar, kColor, kTires, kTuning, kGearbox, kAssists}};
-        return {{kCpu}, {kWear, kBoost, kRules, kAllowedTires}, {kCar, kColor, kTires, kTuning, kGearbox, kAsm, kTcs}};
+        if (saved_assists_) return {{kCpu, kGridOrder}, {kWear, kBoost, kRules, kAllowedTires}, {kCar, kColor, kTires, kTuning, kGearbox, kAssists}};
+        return {{kCpu, kGridOrder}, {kWear, kBoost, kRules, kAllowedTires}, {kCar, kColor, kTires, kTuning, kGearbox, kAsm, kTcs}};
     }
 
     LobbyRow lobby_row(int id) override {
@@ -340,6 +341,17 @@ private:
                              host ? "{Cross}: set lobby tire restrictions" : "{Cross}: view lobby tire restrictions");
             r.opens = true;
             break;
+        case kGridOrder: {
+            const net::GridOrder by = host ? grid_ : l.host_member().grid.by;
+            r = lobby_row_of(kGridOrder, "Grid order", grid_text(by), host, host,
+                             !host                            ? "The host sets the order of the grid"
+                             : by == net::GridOrder::Manual ? "{Left/Right}: change   {Cross}: put the players in order"
+                                                              : "{Left/Right}: change   " + grid_help(by));
+            r.opens = host && by == net::GridOrder::Manual;
+            if (const std::string old = by == net::GridOrder::Joined ? std::string() : l.too_old_for_grid(); !old.empty())
+                r.hint = old + "'s game is too old for it: everyone starts as they joined", r.hint_color = colors::kBad;
+            break;
+        }
         case kCar: {
             if (!cars_.count()) return lobby_row_of(kCar, "Change car", "-", false, false);
             const std::string problem = ready_problem();
@@ -426,6 +438,20 @@ private:
             if (!host || !h) break;
             rules_.boost = std::clamp(rules_.boost + (h > 0 ? 1 : -1), 0, 2);
             settings_changed();
+            break;
+        case kGridOrder:
+            if (!host) break;
+            if (h) {
+                grid_ = net::GridOrder((int(grid_) + (h > 0 ? 1 : -1) + net::kGridOrders) % net::kGridOrders);
+                fill_grid_order();
+                settings_changed();
+                remember();
+            } else if (cross && grid_ == net::GridOrder::Manual) {
+                fill_grid_order();
+                grid_sel_ = 0;
+                open_page(Page::Grid);
+                page_sound(app_, "ok");
+            }
             break;
         case kRules: // the rules page (everyone sees it; the host changes it)
             if (!cross) break;
@@ -612,6 +638,9 @@ private:
         case Page::Courses: update_course_page(); break;
         case Page::Rules: update_rows_page(m, rules_sel_, kRRows, [&](int row, int h, bool cross) { rules_action(row, h, cross); }); break;
         case Page::Tires: update_rows_page(m, tires_sel_, kTRows, [&](int row, int h, bool cross) { tires_action(row, h, cross); }); break;
+        case Page::Grid:
+            update_rows_page(m, grid_sel_, int(grid_order_.size()) + 1, [&](int row, int h, bool cross) { grid_action(row, h, cross); });
+            break;
         case Page::Assists:
             update_rows_page(m, assists_sel_, int(assist_choices_.size()) + 1, [&](int row, int h, bool cross) {
                 if (size_t(row) == assist_choices_.size()) {
@@ -641,6 +670,7 @@ private:
         case Page::Rules: render_rules(ui); break;
         case Page::Tires: render_tires(ui); break;
         case Page::Assists: render_assists(ui); break;
+        case Page::Grid: render_grid(ui); break;
         case Page::Tuning: render_tuning(ui); break;
         case Page::Cpu: render_cpu_page(ui, cpu_page_grid(), cpu_limit()); break;
         default: break;
@@ -1100,6 +1130,68 @@ private:
         }
     }
 
+    // ---- The order of the grid (the players' places; the CPU cars keep the ones their page gives them).
+
+    static std::string grid_text(net::GridOrder by) {
+        switch (by) {
+        case net::GridOrder::Joined: return "As they joined";
+        case net::GridOrder::Manual: return "Host's order";
+        case net::GridOrder::Random: return "Random";
+        case net::GridOrder::Reversed: return "Results reversed";
+        }
+        return "";
+    }
+    static std::string grid_help(net::GridOrder by) {
+        switch (by) {
+        case net::GridOrder::Joined: return "The players start in the order they joined";
+        case net::GridOrder::Random: return "Drawn again for every race";
+        case net::GridOrder::Reversed: return "The last race's winner starts last (random at first)";
+        default: return "";
+        }
+    }
+    // The host's own order kept to the players here: new ones at the back. True when it changed.
+    bool fill_grid_order() {
+        if (grid_ != net::GridOrder::Manual) return false;
+        net::Lobby& l = net::lobby();
+        std::vector<u8> out;
+        const auto add = [&](u8 id) {
+            if (std::find(out.begin(), out.end(), id) == out.end()) out.push_back(id);
+        };
+        for (u8 id : grid_order_)
+            if (index_of(id) >= 0) add(id);
+        for (int i = 0; i < l.count(); ++i) add(l.id_of(i));
+        const bool changed = out != grid_order_;
+        grid_order_ = std::move(out);
+        return changed;
+    }
+    void grid_action(int row, int h, bool cross) {
+        const int n = int(grid_order_.size());
+        if (row >= n) {
+            if (cross) back_to_lobby(kGridOrder), page_sound(app_, "cancel");
+            return;
+        }
+        // Left: a place forward; Right: a place back.
+        const int to = row + h;
+        if (!h || to < 0 || to >= n) return;
+        std::swap(grid_order_[size_t(row)], grid_order_[size_t(to)]);
+        grid_sel_ = to;
+        page_sound(app_, "cursor");
+        settings_changed();
+    }
+    void render_grid(Ui& ui) {
+        net::Lobby& l = net::lobby();
+        RowsPage p;
+        p.title = "GRID ORDER", p.hint = "The host's order", p.value_x = 300;
+        p.text = "The first player starts ahead of the others. CPU cars keep the places their page gives them.";
+        for (size_t i = 0; i < grid_order_.size(); ++i) {
+            const int at = index_of(grid_order_[i]);
+            p.rows.push_back({std::to_string(i + 1) + ".  " + (at >= 0 ? l.name(at) : std::string("?")), i == 0 ? "First" : "", "", "", true, true});
+        }
+        p.rows.push_back({"Back to the lobby", "", "", "", true, false, true});
+        p.keys = "{Up/Down}: choose   {Left}: forward   {Right}: back", p.back = "back to the lobby";
+        render_rows_page(ui, p, grid_sel_);
+    }
+
     // ---- Other players' mod cars and liveries.
 
     bool modal_open() const override { return page_ != Page::Cars && page_ != Page::Courses && !prompts_.empty(); }
@@ -1258,7 +1350,11 @@ private:
         l.change([&](net::Member& m) {
             m.sequence = sequence;
             if (car) m.choice = c;
-            if (host) m.rules = rules_, m.limits = limits_, m.course = course_label();
+            if (host) {
+                m.rules = rules_, m.limits = limits_, m.course = course_label();
+                m.grid.by = grid_;
+                if (grid_ == net::GridOrder::Manual) m.grid.order = grid_order_;
+            }
         });
         online_offer_livery(l, c);
         if (const std::string why = online_unshared(c.label); !why.empty() && unshared_told_.insert(c.label).second)
@@ -1345,6 +1441,7 @@ private:
         rules_.tire_wear = number("tire_wear", 0) != 0;
         rules_.boost = std::clamp(number("boost", 0), 0, 2);
         rules_.laps = laps_, rules_.ghost_ping_ms = ghost_ms_;
+        grid_ = net::GridOrder(std::clamp(number("grid_order", 0), 0, net::kGridOrders - 1));
         automatic_ = cfg.get("online", "gearbox").value_or("at") != "mt";
         asm_on_ = number("asm", 1) != 0, tcs_on_ = number("tcs", 1) != 0;
         if (saved_assists_)
@@ -1391,6 +1488,7 @@ private:
         cfg.set("online", "allowed_tires", std::to_string(limits_.tires));
         flag("tire_wear", rules_.tire_wear);
         cfg.set("online", "boost", std::to_string(rules_.boost));
+        cfg.set("online", "grid_order", std::to_string(int(grid_)));
         cfg.set("online", "gearbox", automatic_ ? "at" : "mt");
         if (saved_assists_) {
             for (size_t i = 0; i < assist_choices_.size(); ++i) {
@@ -1419,6 +1517,9 @@ private:
     // The host's rules, as set here.
     net::RaceRules rules_;
     net::LobbyLimits limits_;
+    net::GridOrder grid_ = net::GridOrder::Joined;
+    std::vector<u8> grid_order_; // the host's own order (player ids)
+    int grid_sel_ = 0;
     // Our car: its place in cars_, its paint, the lobby's tires (a kind; -1: its own) and settings ("" : its own).
     int car_sel_ = 0, paint_ = 0, tires_ = -1;
     std::string settings_;

@@ -57,6 +57,22 @@ std::string power_problem(int ps, const LobbyLimits& limits, float unit = 1, con
 // `unit`, `unit_name`: the player's unit of power (of PS).
 std::string limits_problem(const CarBuilder& builder, const CarChoice& c, const LobbyLimits& limits, float unit = 1, const std::string& unit_name = "PS");
 
+// How the host orders the players' places on the grid.
+enum class GridOrder : u8 {
+    Joined,   // the order the players joined in
+    Manual,   // the host's own order
+    Random,   // drawn again for every race
+    Reversed, // the last race's results backwards (the winner last); random before the first race
+};
+constexpr int kGridOrders = 4;
+
+// The host's grid: `order` are player ids, pole first: the host's own (Manual), else the order the race loads with.
+struct GridRule {
+    GridOrder by = GridOrder::Joined;
+    std::vector<u8> order;
+    bool operator==(const GridRule&) const = default;
+};
+
 // A machine's record. Names as the program's natives have them.
 struct Member {
     std::string account, style = "play", target, course, car; // NotifyAccountName, Style, Target, Course, Car
@@ -76,6 +92,8 @@ struct Member {
     RaceRules rules;
     LobbyLimits limits;
     bool cpu_cars = false; // its game knows the host's CPU cars (none of an older one)
+    bool grid_order = false; // its game knows the host's order of the grid (none of an older one)
+    GridRule grid;           // that order (the host's record)
     bool operator==(const Member& o) const;
 };
 // A block of at most 1 KB; nullopt for another version's or a malformed one.
@@ -224,6 +242,13 @@ public:
     void end_race();
     bool racing() const { return racing_; }
 
+    // The last race's finishing order (player ids, the winner first), as this machine saw it: the host's reversed grid.
+    void note_result(std::vector<u8> ids) { last_result_ = std::move(ids); }
+    // The grid the host's order makes of the players here (ids, pole first), for the race about to load.
+    std::vector<u8> grid_for_race() const;
+    // A player whose game is too old for an order of the grid ("" : none): the race then starts as the players joined.
+    std::string too_old_for_grid() const;
+
 private:
     void publish();
     void refresh(); // the others' records out of the session's car info
@@ -260,6 +285,7 @@ private:
     LobbyLimits problems_for_;
     u64 version_ = 0, version_seen_ = 0;
     u32 sessions_ = 0;
+    std::vector<u8> last_result_;
     u16 next_round_ = 0; // after a race: the round it leads to (the host's word of it may still be on its way)
     bool closed_ = false, alone_ = false, racing_ = false, begun_ = false, loading_ = false;
 };

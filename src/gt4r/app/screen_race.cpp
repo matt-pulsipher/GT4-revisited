@@ -109,6 +109,7 @@
 #include "gt4r/menu/race_natives.h"
 #include "gt4r/menu/runtime.h"
 #include "gt4r/net/cpu_skill.h"
+#include "gt4r/net/lobby.h"
 #include "gt4r/net/net_race.h"
 #include "gt4r/net/online_race.h"
 #include "race/controls.h"
@@ -5852,6 +5853,14 @@ public:
         if (race_) finish_export(app_, true); // (a screen gone mid-export: what was written is kept; sound, pacing back)
         feedback_.stop(app_.input(), 0);
         report();
+        // An online race's finishing order, for the lobby's reversed grid.
+        if (online_ && race_) {
+            const std::vector<net::NetRace::Standing> standing = online_->standings();
+            std::vector<u8> ids;
+            for (size_t car : race_->flow().order())
+                if (car < standing.size()) ids.push_back(standing[car].id);
+            if (!ids.empty()) net::lobby().note_result(std::move(ids));
+        }
     }
 
     bool follows_aspect() const override { return race_ != nullptr; } // (Drive's lists are the app's own page)

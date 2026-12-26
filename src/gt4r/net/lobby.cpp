@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <random>
 #include <utility>
 
 namespace gt4r::net {
@@ -15,6 +16,24 @@ namespace {
 constexpr u8 kRecordVersion = 1;
 constexpr size_t kMaxRecord = 1024; // (Session::set_car_info's limit)
 const Member kNobody{};
+
+// The session's grid with the players in the host's order: they fill the places the session gives players, the CPU cars keep
+// theirs. Players the order does not name come after those it does.
+std::vector<u8> ordered_grid(const std::vector<u8>& session, const GridRule& rule) {
+    if (rule.by == GridOrder::Joined || rule.order.empty()) return session;
+    std::vector<u8> players;
+    const auto add = [&](u8 id) {
+        if (!gt3r::net::is_cpu_id(id) && std::find(players.begin(), players.end(), id) == players.end()) players.push_back(id);
+    };
+    for (u8 id : rule.order)
+        if (std::find(session.begin(), session.end(), id) != session.end()) add(id);
+    for (u8 id : session) add(id);
+    std::vector<u8> out = session;
+    size_t k = 0;
+    for (u8& id : out)
+        if (!gt3r::net::is_cpu_id(id)) id = players[k++];
+    return out;
+}
 
 } // namespace
 
@@ -114,6 +133,12 @@ Bytes encode_member(const Member& m, bool host) {
     if (m.choice && !m.choice->livery.empty()) w.u8_('L'), w.str(m.choice->livery), w.u32_(m.choice->livery_size);
     // And a colour of a mod's it wears: u8 'K', u8 R, G, B (after the livery, which a reader that knows no colour keeps).
     if (m.choice && m.choice->colour) w.u8_('K'), w.u8_(u8(*m.choice->colour)), w.u8_(u8(*m.choice->colour >> 8)), w.u8_(u8(*m.choice->colour >> 16));
+    // And of a game that knows an order of the grid: u8 'G', u8 GridOrder, u8 count, u8 player ids (a guest's: 0, 0).
+    if (m.grid_order) {
+        const size_t n = host ? std::min<size_t>(m.grid.order.size(), size_t(kMaxLobbyPlayers)) : 0;
+        w.u8_('G'), w.u8_(host ? u8(m.grid.by) : u8(0)), w.u8_(u8(n));
+        for (size_t i = 0; i < n; ++i) w.u8_(m.grid.order[i]);
+    }
     return w.data;
 }
 
@@ -173,6 +198,15 @@ std::optional<Member> decode_member(ByteSpan data) {
     if (next == 'K') {
         const u32 red = r.u8_(), green = r.u8_(), blue = r.u8_();
         if (m.choice) m.choice->colour = red | green << 8 | blue << 16;
+        next = r.ok() && r.remaining() > 0 ? r.u8_() : 0;
+    }
+    if (next == 'G') {
+        m.grid_order = true;
+        const u8 by = r.u8_(), n = r.u8_();
+        if (n > kMaxLobbyPlayers) return std::nullopt;
+        for (u8 i = 0; i < n; ++i) m.grid.order.push_back(r.u8_());
+        if (by < kGridOrders) m.grid.by = GridOrder(by);
+        else m.grid = {}; // (a later version's)
     }
     if (!r.ok()) return std::nullopt;
     return m;
@@ -203,7 +237,7 @@ Lobby& lobby() {
 
 void Lobby::begin(const std::string& account) {
     mine_ = Member{};
-    mine_.account = account, mine_.cpu_cars = true;
+    mine_.account = account, mine_.cpu_cars = mine_.grid_order = true;
     members_.clear(), seen_.clear(), problems_.clear(), packages_.clear(), fetched_.clear(), cpu_.clear();
     next_round_ = 0;
     wanted_.reset(), race_.reset();
@@ -429,6 +463,9 @@ void Lobby::poll() {
         gt3r::net::Settings s = session_.settings();
         s.course = *wanted_, s.laps = mine_.rules.laps, s.tire_wear = mine_.rules.tire_wear, s.ghost_ping_ms = u16(mine_.rules.ghost_ping_ms);
         session_.set_settings(s);
+        // The grid's order in our record before the Load (sent ahead of it: every machine has it as it loads).
+        if (mine_.grid.by != GridOrder::Joined)
+            change([this](Member& m) { m.grid.order = too_old_for_grid().empty() ? grid_for_race() : std::vector<u8>{}; });
         session_.load();
         loading_ = true;
     }
@@ -480,7 +517,7 @@ void Lobby::on_event(const gt3r::net::Event& e) {
         race.host = session_.is_host();
         read_cpu();
         if (e.laps > 0) race.rules.laps = e.laps;
-        for (u8 id : e.grid) {
+        for (u8 id : ordered_grid(e.grid, host_member().grid)) {
             if (gt3r::net::is_cpu_id(id)) {
                 const size_t k = size_t(id - gt3r::net::kCpuId);
                 if (k >= cpu_.size() || !cpu_[k].known) {
@@ -651,6 +688,36 @@ std::string Lobby::waiting_for() {
     for (int k = 0; k < int(cpu_.size()); ++k)
         if (const std::string why = cpu_problem(k); !why.empty()) return "CPU car " + std::to_string(k + 1) + ": " + why;
     return {};
+}
+
+std::string Lobby::too_old_for_grid() const {
+    for (int i = 0; i < count(); ++i)
+        if (i != my_index() && heard(i) && !member(i).grid_order) return name(i);
+    return {};
+}
+
+std::vector<u8> Lobby::grid_for_race() const {
+    std::vector<u8> here; // the players, in the order they joined
+    for (int i = 0; i < count(); ++i) here.push_back(id_of(i));
+    const auto has = [](const std::vector<u8>& v, u8 id) { return std::find(v.begin(), v.end(), id) != v.end(); };
+    std::mt19937 rng{std::random_device{}()};
+    std::vector<u8> out;
+    if (mine_.grid.by == GridOrder::Manual) {
+        for (u8 id : mine_.grid.order)
+            if (has(here, id) && !has(out, id)) out.push_back(id);
+        for (u8 id : here) // (players it does not name: at the back)
+            if (!has(out, id)) out.push_back(id);
+    } else if (mine_.grid.by == GridOrder::Reversed && !last_result_.empty()) {
+        for (u8 id : here) // (players new since that race: ahead of the others, in random order)
+            if (!has(last_result_, id)) out.push_back(id);
+        std::shuffle(out.begin(), out.end(), rng);
+        for (auto it = last_result_.rbegin(); it != last_result_.rend(); ++it)
+            if (has(here, *it) && !has(out, *it)) out.push_back(*it);
+    } else {
+        out = here;
+        if (mine_.grid.by != GridOrder::Joined) std::shuffle(out.begin(), out.end(), rng);
+    }
+    return out;
 }
 
 std::optional<OnlineRace> Lobby::take_race() {

@@ -336,6 +336,62 @@ TEST(net_lobby_liveries) {
     CHECK(ra->cars[0].label == "nsx_r_02" && ra->cars[0].paint == 2 && rb->cars[0].paint == 17);
 }
 
+// The host's order of the grid in the records: a guest's says only that its game knows one, an older game's nothing.
+TEST(net_lobby_records_grid_order) {
+    net::Member m;
+    m.account = "Host", m.choice = some_choice(), m.choice->livery = std::string(64, 'a'), m.choice->colour = 0x123456;
+    CHECK(!net::decode_member(net::encode_member(m, true))->grid_order);
+    m.grid_order = true, m.grid.by = net::GridOrder::Manual, m.grid.order = {3, 0, 5};
+    const std::optional<net::Member> back = net::decode_member(net::encode_member(m, true));
+    CHECK(back && *back == m && back->grid_order && back->grid == m.grid && back->choice->colour == m.choice->colour);
+    const std::optional<net::Member> guest = net::decode_member(net::encode_member(m, false));
+    CHECK(guest && guest->grid_order && guest->grid == net::GridRule{});
+}
+
+// The race's cars in the host's order, the same on both machines; CPU cars keep their places. With a guest whose game knows
+// no order, everyone starts as they joined.
+TEST(net_lobby_grid_order) {
+    for (const bool old : {false, true}) {
+        Pair p;
+        CHECK(p.ok);
+        if (!p.ok) return;
+        net::Lobby &a = p.a.lobby, &b = p.b.lobby;
+        a.build_car = b.build_car = [](const net::CarChoice&, const std::string&) { return std::optional<sim::Equipment>(sim::Equipment{}); };
+        a.digest_car = b.digest_car = [](const net::CarChoice& c) { return c.digest; };
+        std::vector<net::CpuCar> cpu(1);
+        cpu[0].choice = some_choice("ka_01");
+        a.set_cpu(cpu, 1); // (ahead of the players)
+        const u8 one = a.id_of(0), two = a.id_of(1);
+        a.change([&](net::Member& m) { m.grid.by = net::GridOrder::Manual, m.grid.order = {two, one}; });
+        if (old) b.change([](net::Member& m) { m.grid_order = false; });
+        CHECK(pump({&p.a, &p.b}, [&] { return b.cpu().size() == 1 && b.cpu()[0].known && a.member(1).grid_order == !old; }));
+        CHECK(a.too_old_for_grid() == (old ? "Two" : ""));
+        CHECK(a.grid_for_race() == std::vector<u8>({two, one}));
+        a.enter_sync(), b.enter_sync();
+        a.change([](net::Member& m) { m.choice = some_choice("nsx_r_02"), m.sequence = 8; });
+        b.change([](net::Member& m) { m.choice = some_choice("gto_90"), m.sequence = 8; });
+        CHECK(pump({&p.a, &p.b}, [&] { return a.member(1).sequence == 8 && a.member(1).sync == a.round(); }));
+        a.want_race("tsukuba");
+        std::optional<net::OnlineRace> ra, rb;
+        CHECK(pump({&p.a, &p.b}, [&] {
+            if (!ra) ra = a.take_race();
+            if (!rb) rb = b.take_race();
+            return ra && rb;
+        }));
+        if (!ra || !rb) return;
+        for (const net::OnlineRace* r : {&*ra, &*rb}) {
+            CHECK(r->cars.size() == 3);
+            if (r->cars.size() != 3) return;
+            CHECK(r->cars[0].cpu && r->cars[1].id == (old ? one : two) && r->cars[2].id == (old ? two : one));
+        }
+        // The next grid by the result: the winner last.
+        a.end_race(), b.end_race();
+        a.note_result({one, two});
+        a.change([](net::Member& m) { m.grid = {net::GridOrder::Reversed, {}}; });
+        CHECK(a.grid_for_race() == std::vector<u8>({two, one}));
+    }
+}
+
 TEST(net_lobby_conditions) {
     Pair p;
     CHECK(p.ok);

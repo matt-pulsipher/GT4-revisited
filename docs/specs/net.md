@@ -570,6 +570,12 @@ the colour from the car's own paints, an installed colour of the same colour and
 the session (`race::received_colour`, which first makes the car's paints known to the engine's `received_paint`). A machine
 that knows no colour shows the finish.
 
+**The grid's order** (`net::GridRule`): last of the record, `u8 'G'`, u8 how (0 as the players joined, 1 the host's own, 2 random,
+3 the last results reversed), u8 count, u8 player ids, pole first. A guest's is 0, 0: its game knows the section. The host
+puts the race's order in its record before the Load; every machine then fills the players' places of the Load's grid in that
+order, and the CPU cars keep theirs. With a player whose record has no `'G'` the host sends no ids, and everyone keeps the
+Load's order.
+
 ### Finding a lobby
 
 The engine's LAN lobbies (`engine/gt3r/src/net/discovery.*`, its `docs/dev/ONLINE.md` "Finding a lobby on the LAN") on this

@@ -855,6 +855,9 @@ Gran Turismo 4: Prologue has no such race. Leaving the lobby goes back to where 
 4. *Manage CPU cars* adds cars the computer drives: players and CPU cars together fill up to six places, fewer on a course that
    holds fewer. Each has its car, color and skill (Beginner, Professional or Extreme, as the game's own events), and the
    players start at the place you choose. Left and Right on the row add or remove one. The host's game runs them.
+   *Grid order* sets how the players line up: as they joined, the host's own order (Cross opens it), random for every race, or
+   the last race's results reversed. CPU cars keep their places. If a player's game is too old for it, everyone starts as they
+   joined.
 5. Your car: Cross on *Change car* opens the cars, your garage's first, with a picture, figures and a filter for those the
    rules allow; Left and Right step through them. Then its color, its tires, *Car setup* (its settings, for online races
    only: your garage car is not changed), the transmission and the aids. Tires and settings are kept for each car. A car the
@@ -886,6 +889,7 @@ port = 47634             ; the local network's (the next three are tried too)
 name = Player1           ; what the others see
 course = tsukuba         ; the host's
 laps = 2
+grid_order = 0           ; 0 as the players joined, 1 the host's order, 2 random, 3 the last results reversed
 ghost_ms = 150           ; contact up to this round trip; 0: always
 tire_wear = 0
 boost = 0                ; 0 none, 1 weak, 2 strong
