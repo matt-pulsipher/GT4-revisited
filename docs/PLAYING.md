@@ -373,8 +373,13 @@ mod's folder, GLSL fragment shaders compiled when the game opens them, on every 
 lists them in the order drawn (without it, every `shaders/*.glsl` by name) and `[shader.parameters]` gives them named
 numbers. You can preview the passes on cars in the garage and showrooms without starting a race. They also appear in
 races, mirrors, replays, other 3D menus, photos and exported videos. The race display and 2D menu pages keep their original
-colors. A pass that does not compile is left out, and the mod's page says why. GT3 Revisited's MODDING.md, "Shader mods",
-has what a pass reads and writes, and examples.
+colors. A pass that does not compile is left out, and the mod's page says why.
+
+For distance fog and similar effects, call `gt_depth(uv)` for linear depth along the camera's forward axis or
+`gt_depth_raw(uv)` for reversed Z. Check `gt_has_depth` to handle views without depth. The engine detects depth reads
+automatically and shares one depth texture across passes. With MSAA this can require an extra draw of the scene.
+See the [shader guide](https://github.com/matt-pulsipher/GT3-revisited/blob/78b9d010a1effb30358532413276a564108ad5f0/docs/MODDING.md#shader-mods)
+for the full list of inputs and the distance fog example.
 
 **Mod events** are `events/<name>.ini` files in a mod, in GT3 Revisited's format (its modding guide's "Adding events"). A
 series joins the end of the Gran Turismo mode list selected by `[event] league`: `beginner` (default), `professional`
