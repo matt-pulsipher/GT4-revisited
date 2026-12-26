@@ -931,7 +931,7 @@ void trim_standing_grid(App& app, Setup& setup, WorldSetup& ws) {
     if (!data || !course::CourseFile::looks_like_course(*data)) return;
     const course::CourseFile file = course::CourseFile::parse(*data);
     const std::optional<course::Runway> road = course::course_road(file, *data);
-    if (!road || road->grid.empty()) return;
+    if (!road || road->grid.empty() || ws.entries.size() <= road->grid.size()) return;
     sim::RoadGround ground(*road);
     sim::GroundHit hit;
     int material = 0;
@@ -9362,7 +9362,7 @@ private:
     // the game's results movie.)
     void draw_results(Ui& ui) {
         const std::vector<race::RaceFlow::ResultRow> rows = race_->flow().results();
-        constexpr size_t per_page = 20;
+        constexpr size_t per_page = race::kResultsPerPage;
         const auto [begin, end] = race::results_page_range(rows.size(), results_page_, per_page);
         const size_t pages = rows.empty() ? 0 : (rows.size() + per_page - 1) / per_page;
         const float w = 360, row = 16, h = 40 + row * float(end - begin), x = (ui.width() - w) / 2, y = (Ui::kHeight - h) / 2;

@@ -33,6 +33,7 @@
 #include "gt4r/app/race_common.h"
 #include "gt4r/app/text_field.h"
 
+#include "app/opponent_grid.h"
 #include "base/log.h"
 #include "gt4r/formats/db/mod_events.h"
 #include "gt4r/formats/db/race_events.h"
@@ -616,7 +617,7 @@ private:
         if (most > 0 && !custom_.opponents.empty()) {
             std::vector<std::string> places;
             const int cars = int(custom_.opponents.size()) + 1;
-            for (int k = 1; k <= cars; ++k) places.push_back(k == 1 ? std::string("1st (pole)") : k == 2 ? "2nd" : k == 3 ? "3rd" : std::to_string(k) + "th");
+            for (int k = 1; k <= cars; ++k) places.push_back(k == 1 ? std::string("1st (pole)") : gt3r::OpponentGrid::ordinal(k));
             const int mine = custom_.place < 0 ? cars - 1 : std::min(custom_.place, cars - 1);
             r.choice("Your place", places, size_t(mine), [this, cars](size_t i) { custom_.place = int(i) == cars - 1 ? -1 : int(i), keep_custom(); });
             std::vector<std::string> levels;
