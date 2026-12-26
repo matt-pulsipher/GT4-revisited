@@ -301,6 +301,7 @@ public:
     void save_picture(std::string path) { pictures_.push_back(std::move(path)); }
     // The process's resident memory in MB (0 where it is not read).
     static double resident_mb();
+    void begin_race_load(const std::string& course);
     void quit() { quit_ = true; }
     // The Discord status's text: the top screen's, else the first screen below that has one.
     bool screen_presence(net::PresenceText& t);
@@ -495,6 +496,8 @@ private:
     int pops_ = 0;
     bool quit_ = false;
     Uint64 last_ticks_ = 0;
+    Uint64 last_memory_ns_ = 0;
+    bool race_loading_ = false;
     static inline Uint64 frame_time_ns_ = 1; // (never 0, which the pages take as not read yet)
     int frame_ = 0;
 
