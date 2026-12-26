@@ -10,19 +10,21 @@
 // with the pages the race sequence shows before and after the race. The race's results go into that new game only. Leaving the
 // race comes back here. Replays saved from it go to the data folder's replays as any race's.
 //
-// The last choices are kept in config.ini [quickrace] (`event`, `car`, `paint`, `mt`, `level`, `laps`, `run`, `opponents`).
+// The last choices are kept in config.ini [quickrace] (`event`, `car`, `paint`, `mt`, `level`, `laps`, `run`, `opponents`,
+// `tire_wear`, `fuel_usage`).
 //
 // Scripted runs (tests, pictures):
-//   GT4R_QUICKRACE="event=am_sunday_0001,car=ka_01,paint=1,mt=1,start"
+//   GT4R_QUICKRACE="event=am_sunday_0001,car=ka_01,paint=1,mt=1,tire_wear=2x,fuel_usage=2x,start"
 // selects the event (a race's label; `arcade:<course>` Arcade's single race there; `license:<test>` a test, `mission:<label>`)
 // and the car; `level=<n>` Arcade's difficulty (the slider's value), `laps=<n>` its laps, `run=free` a license test's free run,
-// `opponents=none` an event's race without its opponents;
-// `page=setup` / `page=cars` opens that page; `start` starts the race at once.
+// `opponents=none` an event's race without its opponents; `tire_wear=default|1x|2x|4x` its tire wear;
+// `fuel_usage=default|1x|2x|4x` its fuel usage; `page=setup` / `page=cars` opens that page; `start` starts the race at once.
 // A custom race: `page=custom` (or `race=<saved name>`) with `course=<label>`, `car`, `paint`, `mt`, `laps=<n>`, `place=<n>` (1
-// pole), `grid=<car>:<paint>/...` (the opponents; `grid=none` none), `fill=<level>` (drawn as Arcade draws them), `save=<name>`, `start`.
+// pole), `grid=<car>:<paint>/...` (the opponents; `grid=none` none), `fill=<level>` (drawn as Arcade draws them),
+// `tire_wear=default|1x|2x|4x`, `fuel_usage=default|1x|2x|4x`, `save=<name>`, `start`.
 //
-// The custom race (the list's first item): any course, the laps, the player's car, color and place, none or up to the course's
-// field (MCourseData.GetMaxCarNum) of opponents, each any car and color. It runs as Arcade's single race on its row sample_entry_6 (its
+// The custom race (the list's first item): any course, the laps, the player's car, color and place, none or up to 31 opponents
+// (32 cars, the player included), each any car and color. It runs as Arcade's single race on its row sample_entry_6 (its
 // start, tires and drivers; the game sets no skill per driver and no race has a catch-up), the entry table as doGame leaves it.
 // "Fill the grid like Arcade" draws the opponents with Arcade's own set_enemy_cars at a level of -10 .. 10. Saved under a name
 // in [quickrace_race<n>]; the last in [quickrace_custom].
@@ -34,14 +36,18 @@
 #include "gt4r/app/text_field.h"
 
 #include "base/log.h"
+#include "gt4r/formats/db/mod_events.h"
 #include "gt4r/formats/db/race_events.h"
 #include "gt4r/formats/db/race_labels.h"
 #include "gt4r/menu/game.h"
+#include "gt4r/menu/game_internal.h"
 #include "gt4r/menu/project.h"
 #include "gt4r/menu/race_natives.h"
 #include "gt4r/menu/runtime.h"
 #include "gt4r/menu/save_editor.h"
 #include "gt4r/race/drive_camera.h"
+#include "gt4r/race/fuel_usage.h"
+#include "gt4r/race/tire_wear.h"
 #include "gt4r/save/host_files.h"
 #include "gt4r/script/vm.h"
 
@@ -118,12 +124,30 @@ constexpr const char* kCustomSection = "quickrace_custom";
 constexpr const char* kSavedSection = "quickrace_race";
 constexpr int kMaxLaps = 99;
 
+// A scale row's labels and the current choice's index.
+template <class Setting>
+struct ScaleChoices {
+    std::vector<std::string> labels;
+    size_t index = 0;
+};
+template <class Setting, size_t N>
+ScaleChoices<Setting> scale_choices(const Setting (&choices)[N], Setting setting, const char* (*label)(Setting)) {
+    ScaleChoices<Setting> out;
+    for (size_t i = 0; i < N; ++i) {
+        out.labels.push_back(label(choices[i]));
+        if (choices[i] == setting) out.index = i;
+    }
+    return out;
+}
+
 struct CustomRace {
     std::string name; // a saved race's ("" : not saved)
     std::string course;
     int laps = 2, place = -1; // the player's start place (0 the front; -1 the back)
     PickedCar car;
     std::vector<PickedCar> opponents;
+    TireWearSetting tire_wear = TireWearSetting::Default;
+    FuelUsageSetting fuel_usage = FuelUsageSetting::Default;
     bool chosen = false; // its opponents were chosen (none too); a race never chosen is filled like Arcade when it opens
 
     static PickedCar parse(const std::string& t) {
@@ -138,15 +162,19 @@ struct CustomRace {
         name = get("name"), course = get("course");
         if (const std::string v = get("laps"); !v.empty()) laps = std::clamp(std::atoi(v.c_str()), 1, kMaxLaps);
         if (const std::string v = get("place"); !v.empty()) place = std::atoi(v.c_str());
+        tire_wear = tire_wear_setting_from_key(get("tire_wear")).value_or(TireWearSetting::Default);
+        fuel_usage = fuel_usage_setting_from_key(get("fuel_usage")).value_or(FuelUsageSetting::Default);
         car = parse(get("car"));
         opponents.clear();
         chosen = cfg.get(section, "opponents").has_value();
-        const int n = std::clamp(std::atoi(get("opponents").c_str()), 0, 63);
+        const int n = std::clamp(std::atoi(get("opponents").c_str()), 0, kMaxOpponents);
         for (int k = 1; k <= n; ++k) opponents.push_back(parse(cfg.get(section, "opponent" + std::to_string(k)).value_or("")));
     }
     void write(gt3r::IniDocument& cfg, const std::string& section) const {
         cfg.set(section, "name", name), cfg.set(section, "course", course), cfg.set(section, "laps", std::to_string(laps));
         cfg.set(section, "place", std::to_string(place)), cfg.set(section, "car", car.label + ":" + std::to_string(car.paint));
+        cfg.set(section, "tire_wear", tire_wear_key(tire_wear));
+        cfg.set(section, "fuel_usage", fuel_usage_key(fuel_usage));
         cfg.set(section, "opponents", std::to_string(opponents.size()));
         for (size_t k = 0; k < opponents.size(); ++k) cfg.set(section, "opponent" + std::to_string(k + 1), opponents[k].label + ":" + std::to_string(opponents[k].paint));
     }
@@ -179,6 +207,8 @@ public:
         laps_ = std::clamp(config_int(app, "laps", 0), 0, 99);
         free_run_ = config_get(app, "run") == "free";
         alone_ = config_get(app, "opponents") == "none";
+        wear_ = tire_wear_setting_from_key(config_get(app, "tire_wear")).value_or(TireWearSetting::Default);
+        fuel_usage_ = fuel_usage_setting_from_key(config_get(app, "fuel_usage")).value_or(FuelUsageSetting::Default);
         const std::string last = config_get(app, "event");
         for (size_t i = 0; i < events_.size(); ++i)
             if (events_[i].id == last) event_ = int(i);
@@ -250,8 +280,7 @@ public:
         if (p.kind == Page::Custom) {
             line("Custom race", colors::kText);
             line(course_name(custom_.course), colors::kDim);
-            const int field = field_size(custom_.course);
-            line(field <= 1 ? std::string("This course races one car.") : "Up to " + std::to_string(field) + " cars on this course.", colors::kDim);
+            line("Up to " + std::to_string(kMaxRaceCars) + " cars.", colors::kDim);
             y += 8;
             if (custom_.opponents.empty()) line("You race alone.", colors::kDim);
             else line("The opponents drive as Arcade's single race has them: the game sets no skill per driver (Arcade's difficulty chooses which cars race). Fill the grid like Arcade draws them at a level, or choose each car.", colors::kDim);
@@ -344,6 +373,21 @@ private:
                     q.name = e.races.size() > 1 ? e.name + " " + std::to_string(r + 1) + ": " + e.races[r].name : e.name;
                     add(cat, std::move(q));
                 }
+            if (!cat.events.empty()) categories_.push_back(std::move(cat));
+        }
+        // Mod events' single races (a championship stays out of Quick Race).
+        {
+            Category cat{"Mod events", "Gran Turismo mode", {}};
+            const db::ModEvents& mods = app.db()->mod_events();
+            for (const db::ModEventSeries& s : mods.series()) {
+                if (s.championship) continue;
+                for (size_t k = 0; k < s.races.size(); ++k) {
+                    QuickEvent q;
+                    q.kind = Kind::Event, q.id = q.race = s.races[k];
+                    q.name = s.title + (s.races.size() > 1 ? " " + std::to_string(k + 1) : "");
+                    add(cat, std::move(q));
+                }
+            }
             if (!cat.events.empty()) categories_.push_back(std::move(cat));
         }
         // The license tests.
@@ -507,6 +551,12 @@ private:
             if (e.grid > 1)
                 r.choice("Opponents", {"The event's " + std::to_string(e.grid - 1), "None"}, alone_ ? 1 : 0, [this](size_t i) { alone_ = i == 1, keep(); });
         }
+        if (!prologue_ && (e.kind == Kind::Event || e.kind == Kind::Arcade)) {
+            const auto tw = scale_choices(kTireWearChoices, wear_, tire_wear_label);
+            r.choice("Tire wear", tw.labels, tw.index, [this](size_t i) { wear_ = kTireWearChoices[i], keep(); });
+            const auto fu = scale_choices(kFuelUsageChoices, fuel_usage_, fuel_usage_label);
+            r.choice("Fuel usage", fu.labels, fu.index, [this](size_t i) { fuel_usage_ = kFuelUsageChoices[i], keep(); });
+        }
         r.action("Start", "", "start the race", [this] { go_ = [this] { start(app_); }; });
     }
 
@@ -518,7 +568,8 @@ private:
         if (custom_.course.empty() && !course_list_.empty()) custom_.course = course_list_.front();
         if (!cars_->find(custom_.car.label)) custom_.car = car_;
         fit_field();
-        if (!custom_.chosen && custom_.opponents.empty() && field_size(custom_.course) > 1) fill_like_arcade(std::min(5, field_size(custom_.course) - 1));
+        if (!custom_.chosen && custom_.opponents.empty() && !custom_.course.empty())
+            fill_like_arcade(std::min(kMaxOpponents, gt3r::data::ModEventDef::kDefaultOpponents));
         custom_.chosen = true;
         pages_.push_back({Page::Custom});
         keep_custom();
@@ -528,22 +579,8 @@ private:
             if (e.kind == Kind::Arcade && e.course == label) return e.course_name;
         return label;
     }
-    // The course's most cars (MCourseData.GetMaxCarNum: COURSE +0x11), the player's included.
-    int field_size(const std::string& course) {
-        if (course.empty()) return 1;
-        if (const auto it = fields_.find(course); it != fields_.end()) return it->second;
-        int n = 1;
-        try {
-            if (!probe_) probe_ = new_menus(app_);
-            script::Vm& vm = probe_->vm();
-            n = std::max(1, int(call(vm, "main::menu::MCourseData::GetMaxCarNum", {Value::string(course)}).as_float()));
-        } catch (const std::exception& e) {
-            LOG_WARN("Quick race: the course's field: %s", e.what());
-        }
-        return fields_[course] = n;
-    }
     void fit_field() {
-        const int most = field_size(custom_.course) - 1;
+        const int most = kMaxOpponents;
         if (int(custom_.opponents.size()) > most) custom_.opponents.resize(size_t(std::max(0, most)));
         if (custom_.place > int(custom_.opponents.size())) custom_.place = -1;
     }
@@ -565,7 +602,7 @@ private:
             set("ArcadeProject::GameRoot", "current_game", Value::string("SingleRace"));
             q.course = custom_.course, q.car = custom_.car.label, q.paint = custom_.car.paint, q.enemy_level = std::clamp(fill_level_, -10, 10);
             q.difficulty = "NORMAL", q.overwrite_enemy_num = 0, q.max_entry = count + 1, q.entries.clear(), q.entry_paints.clear();
-            menu::draw_arcade_opponents(rt, custom_.course);
+            menu::draw_arcade_opponents(rt, custom_.course, true);
             std::vector<PickedCar> drawn;
             for (int i = 1; i <= q.overwrite_enemy_num && i < int(q.entries.size()); ++i)
                 if (!q.entries[size_t(i)].empty()) drawn.push_back({q.entries[size_t(i)], i < int(q.entry_paints.size()) ? q.entry_paints[size_t(i)] : 0});
@@ -600,20 +637,22 @@ private:
             go_ = [this] { pick(-1); };
         });
         r.choice("Transmission", {"Automatic", "Manual"}, manual_ ? 1 : 0, [this](size_t i) { manual_ = i == 1, keep(); });
-        const int most = field_size(custom_.course) - 1;
-        if (most <= 0) {
-            r.info("Opponents", "none on this course");
-        } else {
-            std::vector<std::string> counts{"None"};
-            for (int n = 1; n <= most; ++n) counts.push_back(std::to_string(n));
-            const int now = std::clamp(int(custom_.opponents.size()), 0, most);
-            r.choice("Opponents", counts, size_t(now), [this](size_t i) {
-                const int n = int(i);
-                if (n < int(custom_.opponents.size())) custom_.opponents.resize(size_t(n));
-                else if (n > int(custom_.opponents.size())) fill_like_arcade(n);
-                fit_field(), keep_custom();
-            });
+        {
+            const auto tw = scale_choices(kTireWearChoices, custom_.tire_wear, tire_wear_label);
+            r.choice("Tire wear", tw.labels, tw.index, [this](size_t i) { custom_.tire_wear = kTireWearChoices[i], keep_custom(); });
+            const auto fu = scale_choices(kFuelUsageChoices, custom_.fuel_usage, fuel_usage_label);
+            r.choice("Fuel usage", fu.labels, fu.index, [this](size_t i) { custom_.fuel_usage = kFuelUsageChoices[i], keep_custom(); });
         }
+        const int most = kMaxOpponents;
+        std::vector<std::string> counts{"None"};
+        for (int n = 1; n <= most; ++n) counts.push_back(std::to_string(n));
+        const int now = std::clamp(int(custom_.opponents.size()), 0, most);
+        r.choice("Opponents", counts, size_t(now), [this](size_t i) {
+            const int n = int(i);
+            if (n < int(custom_.opponents.size())) custom_.opponents.resize(size_t(n));
+            else if (n > int(custom_.opponents.size())) fill_like_arcade(n);
+            fit_field(), keep_custom();
+        });
         if (most > 0 && !custom_.opponents.empty()) {
             std::vector<std::string> places;
             const int cars = int(custom_.opponents.size()) + 1;
@@ -704,7 +743,7 @@ private:
             q.sequence = "single_race", q.race = "sample_entry_6", q.course = custom_.course, q.laps = std::clamp(custom_.laps, 1, kMaxLaps);
             q.car = custom_.car.label, q.paint = custom_.car.paint, q.manual = manual_ ? 1 : 0, q.garage_slot = -1;
             q.assist_asm = g.option_int("assist_asm", 0), q.assist_tcs = g.option_int("assist_tcs", 0);
-            const int n = std::min(int(custom_.opponents.size()), field_size(custom_.course) - 1);
+            const int n = std::min(int(custom_.opponents.size()), kMaxOpponents);
             q.max_entry = n + 1, q.overwrite_enemy_num = 0;
             script::Vm& vm = rt->vm();
             const Value game = vm.lookup("main::game");
@@ -728,6 +767,8 @@ private:
             s.menus = rt.get(), s.sequence = "single_race";
             custom_.place = std::min(custom_.place, n);
             s.grid_slots = custom_.grid_slots();
+            s.tire_wear = custom_.tire_wear;
+            s.fuel_usage = custom_.fuel_usage;
             s.quick_race = true;
             LOG_INFO("Quick race: custom race at %s, %d laps, %s and %d opponents, the player %d", q.course.c_str(), q.laps, q.car.c_str(), n, s.grid_slots[0] + 1);
             std::unique_ptr<Screen> race = make_race_screen(app, s);
@@ -753,6 +794,8 @@ private:
         c.set(kSection, "mt", manual_ ? "1" : "0"), c.set(kSection, "level", std::to_string(level_)), c.set(kSection, "laps", std::to_string(laps_));
         c.set(kSection, "run", free_run_ ? "free" : "test");
         c.set(kSection, "opponents", alone_ ? "none" : "event");
+        c.set(kSection, "tire_wear", tire_wear_key(wear_));
+        c.set(kSection, "fuel_usage", fuel_usage_key(fuel_usage_));
         app_.save_config();
     }
 
@@ -892,6 +935,8 @@ private:
             RaceStart s;
             s.course = q.course, s.car = q.car, s.paint = q.paint, s.cars = std::max(1, q.max_entry), s.laps = q.laps > 0 ? q.laps : 3;
             s.menus = rt.get(), s.sequence = sequence;
+            s.tire_wear = (e.kind == Kind::Event || e.kind == Kind::Arcade) && !prologue_ ? wear_ : TireWearSetting::Default;
+            s.fuel_usage = (e.kind == Kind::Event || e.kind == Kind::Arcade) && !prologue_ ? fuel_usage_ : FuelUsageSetting::Default;
             s.quick_race = true;
             LOG_INFO("Quick race: %s (%s) at %s with %s, paint %d, %d cars", e.name.c_str(), sequence.c_str(), q.course.c_str(), q.car.c_str(), q.paint, s.cars);
             std::unique_ptr<Screen> race = make_race_screen(app, s);
@@ -908,7 +953,7 @@ private:
         const char* env = SDL_getenv("GT4R_QUICKRACE");
         if (!env) return;
         std::string page, save_name;
-        bool fill = false;
+        bool fill = false, wear_given = false, fuel_given = false;
         for (std::string_view kv : gt3r::split(env, ',')) {
             const size_t eq = kv.find('=');
             const std::string k(gt3r::trim(kv.substr(0, eq))), v(eq == std::string_view::npos ? std::string() : std::string(gt3r::trim(kv.substr(eq + 1))));
@@ -929,7 +974,23 @@ private:
             else if (k == "laps") laps_ = std::clamp(std::atoi(v.c_str()), 0, 99);
             else if (k == "run") free_run_ = v == "free";
             else if (k == "opponents") alone_ = v == "none";
-            else if (k == "page") page = v;
+            else if (k == "tire_wear") {
+                wear_given = true;
+                if (const std::optional<TireWearSetting> setting = tire_wear_setting_from_key(v)) {
+                    wear_ = *setting, custom_.tire_wear = *setting;
+                } else {
+                    LOG_WARN("Quick race: tire_wear: default, 1x, 2x or 4x, not '%s'", v.c_str());
+                    wear_ = custom_.tire_wear = TireWearSetting::Default;
+                }
+            } else if (k == "fuel_usage") {
+                fuel_given = true;
+                if (const std::optional<FuelUsageSetting> setting = fuel_usage_setting_from_key(v)) {
+                    fuel_usage_ = *setting, custom_.fuel_usage = *setting;
+                } else {
+                    LOG_WARN("Quick race: fuel_usage: default, 1x, 2x or 4x, not '%s'", v.c_str());
+                    fuel_usage_ = custom_.fuel_usage = FuelUsageSetting::Default;
+                }
+            } else if (k == "page") page = v;
             else if (k == "start") script_start_ = true;
             else if (k == "course") custom_.course = v;
             else if (k == "place") custom_.place = std::atoi(v.c_str()) - 1;
@@ -954,6 +1015,7 @@ private:
             return;
         }
         if (event_ >= 0 && (page == "setup" || page == "cars")) pages_.push_back({Page::Setup});
+        if ((wear_given || fuel_given) && event_ >= 0 && page != "custom") keep();
         script_cars_ = page == "cars";
         if (page == "list" && event_ >= 0)
             for (size_t c = 0; c < categories_.size(); ++c)
@@ -975,6 +1037,8 @@ private:
     PickedCar car_;
     bool manual_ = false, free_run_ = false, script_start_ = false;
     bool alone_ = false; // a Gran Turismo mode event's race without its opponents ([quickrace] opponents = none)
+    TireWearSetting wear_ = TireWearSetting::Default; // Event and Arcade setup ([quickrace] tire_wear)
+    FuelUsageSetting fuel_usage_ = FuelUsageSetting::Default; // Event and Arcade setup ([quickrace] fuel_usage)
     int level_ = 0, laps_ = 0;
     std::map<std::string, bool> has_races_;
     std::unique_ptr<menu::Runtime> probe_;      // menus for the natives' answers on the setup page
@@ -983,7 +1047,6 @@ private:
     CustomRace custom_;
     std::vector<CustomRace> saved_;
     std::vector<std::string> course_list_;
-    std::map<std::string, int> fields_;
     int fill_level_ = 0;
     // Prologue's arcade: the cars' own races, the dirt courses.
     bool prologue_ = false;

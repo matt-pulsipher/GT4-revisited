@@ -19,6 +19,8 @@
 #include "gt4r/formats/db/specdb.h"
 #include "gt4r/race/course_ahead.h"
 #include "gt4r/race/replay_effects.h"
+#include "gt4r/race/fuel_usage.h"
+#include "gt4r/race/tire_wear.h"
 #include "gt4r/settings/run_mode.h"
 #include "gt4r/settings/video.h"
 #include "input/input_manager.h"
@@ -574,8 +576,8 @@ enum class ControlsSection { Top, Wheel, Rumble, Steering };
 std::unique_ptr<Screen> make_controls_screen(App& app, int player = 0, bool to_game = false, ControlsSection section = ControlsSection::Top,
                                              std::shared_ptr<GameOptions> options = nullptr);
 // The app's settings (screen_settings.cpp), from a page on (0 Display: kDisplayPage, 1 Audio, 2 Controls, 3 Views & replays,
-// 4 Disc & saves, 5 Mods: kModsPage).
-constexpr int kDisplayPage = 0, kDiscPage = 4, kModsPage = 5;
+// 4 GT Mode: kGtModePage, 5 Disc & saves, 6 Mods: kModsPage).
+constexpr int kDisplayPage = 0, kGtModePage = 4, kDiscPage = 5, kModsPage = 6;
 std::unique_ptr<Screen> make_settings_screen(App& app, int page = 0, const std::string& install = {});
 // Settings > Controls > Touch screen > Layout: the on-screen controls placed, sized and hidden (screen_touch_editor.cpp).
 std::unique_ptr<Screen> make_touch_editor_screen();
@@ -638,6 +640,10 @@ struct RaceStart {
     std::shared_ptr<audio::RacePlaylist> playlist;
     // Each entry's start place (0 the front) by the entry's number, 0 the player's (Quick race's custom race); empty: the race's own.
     std::vector<int> grid_slots;
+    // The Quick Race tire wear choice (Default: the race's own rule, or a mod event's scale).
+    TireWearSetting tire_wear = TireWearSetting::Default;
+    // The Quick Race fuel usage choice (Default: the race's own rule, or a mod event's scale).
+    FuelUsageSetting fuel_usage = FuelUsageSetting::Default;
     // Launched from Quick race: nothing goes into the saved game (GLCH.is_quick_race = 1, never career_linked).
     bool quick_race = false;
 };

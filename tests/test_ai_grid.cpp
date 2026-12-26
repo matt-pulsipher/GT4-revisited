@@ -244,3 +244,71 @@ TEST(ai_scripted_entries) {
     CHECK((sim::ai::scripted_entries(q, 4) == std::vector<size_t>{1, 3}));
     CHECK((sim::ai::scripted_entries(q, 0) == std::vector<size_t>{1, 3, 5}));
 }
+
+TEST(ai_disc_single_race_max_entry_over_six) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
+    db::SpecDb db = sim::ai::open_specdb(*disc);
+    const db::RaceEvents events(db, [disc](const std::string& path) -> std::optional<Bytes> {
+        const gt3r::Volume::Entry* e = disc->volume().find(path);
+        return e ? std::optional<Bytes>(disc->volume().read(*e)) : std::nullopt;
+    });
+    const std::optional<db::RaceEvent> e = events.event("sample_entry_6");
+    CHECK(e.has_value());
+    if (!e) return;
+    menu::RaceRequest q;
+    q.sequence = "single_race", q.race = "sample_entry_6", q.car = "panda_super_ie_90", q.max_entry = 32;
+    CHECK(sim::ai::grid_places(events, *e, q) == 32);
+    CHECK(sim::ai::grid_for(events, q, 1u).size() == 32);
+    q.max_entry = 6;
+    CHECK(sim::ai::grid_places(events, *e, q) == 6);
+    q.max_entry = 2;
+    CHECK(sim::ai::grid_places(events, *e, q) == 2);
+}
+
+// The cars a GT Mode single race fields from the Settings' GT Mode opponents: the choice when it is larger than the
+// event's own grid; other sequences ignore it.
+TEST(ai_disc_gt_mode_opponents) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
+    db::SpecDb db = sim::ai::open_specdb(*disc);
+    const db::RaceEvents events(db, [disc](const std::string& path) -> std::optional<Bytes> {
+        const gt3r::Volume::Entry* e = disc->volume().find(path);
+        return e ? std::optional<Bytes>(disc->volume().read(*e)) : std::nullopt;
+    });
+    const std::optional<db::RaceEvent> e = events.event("am_sunday_0001");
+    CHECK(e && e->grid == 6);
+    if (!e) return;
+    menu::RaceRequest q;
+    q.sequence = "solo_event", q.race = "am_sunday_0001", q.course = e->course, q.car = "panda_super_ie_90";
+    CHECK(sim::ai::grid_places(events, *e, q) == 6);
+    CHECK(sim::ai::grid_places(events, *e, q, 6) == 6);
+    CHECK(sim::ai::grid_places(events, *e, q, 8) == 8);
+    CHECK(sim::ai::grid_places(events, *e, q, 32) == 32);
+    CHECK(sim::ai::grid_places(events, *e, q, 99) == 32);
+    sim::ai::RaceRandom r;
+    const std::vector<sim::ai::GridEntry> grid = sim::ai::grid_for(events, q, r, false, nullptr, 8);
+    CHECK(grid.size() == 8 && grid.back().player && grid.back().car == "panda_super_ie_90");
+    q.sequence = "single_race", q.max_entry = 6;
+    CHECK(sim::ai::grid_places(events, *e, q, 8) == 6);
+}
+
+// A GT Mode single race's grid: the GT Mode choice raises a mod event (the original six cars are its floor) and a disc
+// event chosen above the original five opponents; the default leaves every existing disc event's own grid unchanged.
+TEST(ai_solo_grid_places_gt_mode) {
+    // Disc events: the default (six cars) keeps an existing smaller grid (Spec II's two-car Event Synthesizer); a choice
+    // above the original five opponents raises it, capped at 32 cars.
+    CHECK(sim::ai::solo_grid_places(2, false, 0, 0) == 2);
+    CHECK(sim::ai::solo_grid_places(2, false, 0, 6) == 2);
+    CHECK(sim::ai::solo_grid_places(2, false, 2, 6) == 2);
+    CHECK(sim::ai::solo_grid_places(6, false, 6, 6) == 6);
+    CHECK(sim::ai::solo_grid_places(6, false, 6, 8) == 8);
+    CHECK(sim::ai::solo_grid_places(6, false, 6, 99) == 32);
+    CHECK(sim::ai::solo_grid_places(8, false, 8, 6) == 8);
+    // Mod events take the choice when larger: the original five opponents (six cars) are a floor for a smaller event.
+    CHECK(sim::ai::solo_grid_places(4, true, 0, 0) == 4);
+    CHECK(sim::ai::solo_grid_places(4, true, 0, 6) == 6);
+    CHECK(sim::ai::solo_grid_places(32, true, 0, 6) == 32);
+    CHECK(sim::ai::solo_grid_places(4, true, 0, 8) == 8);
+    CHECK(sim::ai::solo_grid_places(40, true, 0, 40) == 32);
+}

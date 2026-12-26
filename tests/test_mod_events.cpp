@@ -12,6 +12,7 @@
 #include "gt4r/formats/db/mod_events.h"
 #include "vfs/mod_archive.h"
 #include "gt4r/formats/db/race_events.h"
+#include "gt4r/race/start_rule.h"
 #include "gt4r/menu/game_internal.h"
 #include "gt4r/menu/game_progress.h"
 #include "gt4r/menu/prize_roulette.h"
@@ -767,6 +768,93 @@ TEST(mod_event_creator_files) {
     std::filesystem::remove_all(dir, ec);
 }
 
+TEST(mod_event_tire_wear_scale_roundtrip) {
+    gt3r::data::ModEventDef d;
+    d.title = "Scale Cup", d.league = "r/beginner/beginner";
+    gt3r::data::ModEventRace r;
+    r.course = "tsukuba", r.laps = 1;
+    d.races = {r, r, r};
+    const std::vector<TireWearSetting> wear{TireWearSetting::Two, TireWearSetting::Default, TireWearSetting::One};
+    const std::string text = db::format_mod_event_with_scales(d, wear);
+    CHECK(db::parse_tire_wear_scales(text, 3) == wear);
+    CHECK(gt3r::data::parse_mod_event(text, "scale", nullptr, nullptr).has_value()); // engine ignores the GT4-only key
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "gt4r_test_tire_wear_zip";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir / "mods");
+    const Bytes zip = db::mod_event_zip(d, "scale_cup", std::nullopt, std::nullopt, wear);
+    CHECK(gt3r::write_host_file((dir / "scale_cup.zip").string(), zip));
+    std::string err;
+    const std::unique_ptr<gt3r::ZipArchive> z = gt3r::ZipArchive::open((dir / "scale_cup.zip").string(), &err);
+    CHECK(z != nullptr);
+    if (z) {
+        const std::optional<gt3r::ModArchivePlan> plan = gt3r::plan_mod_install(*z, "scale_cup.zip", (dir / "mods").string(), &err);
+        CHECK(plan && gt3r::install_mod_archive(*z, *plan, (dir / "mods").string(), (dir / "staging").string(), nullptr, &err));
+    }
+    const std::vector<db::ModEventFile> back = db::read_mod_event_folder_files((dir / "mods" / "scale_cup").string());
+    CHECK(back.size() == 1 && back[0].tire_wear == wear);
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    std::vector<std::string> warnings;
+    const std::string bad = "[event]\ntitle = Bad\n[race1]\ncourse = tsukuba\nlaps = 1\ntire_wear_scale = 3x\n";
+    CHECK(db::parse_tire_wear_scales(bad, 1, &warnings) == std::vector<TireWearSetting>{TireWearSetting::Default});
+    CHECK(!warnings.empty());
+}
+
+TEST(mod_event_fuel_usage_scale_roundtrip) {
+    gt3r::data::ModEventDef d;
+    d.title = "Fuel Cup", d.league = "r/beginner/beginner";
+    gt3r::data::ModEventRace r;
+    r.course = "tsukuba", r.laps = 1;
+    d.races = {r, r, r};
+    const std::vector<FuelUsageSetting> fuel{FuelUsageSetting::Four, FuelUsageSetting::Default, FuelUsageSetting::One};
+    const std::string text = db::format_mod_event_with_scales(d, {}, fuel);
+    CHECK(db::parse_fuel_usage_scales(text, 3) == fuel);
+    CHECK(gt3r::data::parse_mod_event(text, "fuel", nullptr, nullptr).has_value());
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "gt4r_test_fuel_usage_zip";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir / "mods");
+    const Bytes zip = db::mod_event_zip(d, "fuel_cup", std::nullopt, std::nullopt, {}, fuel);
+    CHECK(gt3r::write_host_file((dir / "fuel_cup.zip").string(), zip));
+    std::string err;
+    const std::unique_ptr<gt3r::ZipArchive> z = gt3r::ZipArchive::open((dir / "fuel_cup.zip").string(), &err);
+    CHECK(z != nullptr);
+    if (z) {
+        const std::optional<gt3r::ModArchivePlan> plan = gt3r::plan_mod_install(*z, "fuel_cup.zip", (dir / "mods").string(), &err);
+        CHECK(plan && gt3r::install_mod_archive(*z, *plan, (dir / "mods").string(), (dir / "staging").string(), nullptr, &err));
+    }
+    const std::vector<db::ModEventFile> back = db::read_mod_event_folder_files((dir / "mods" / "fuel_cup").string());
+    CHECK(back.size() == 1 && back[0].fuel_usage == fuel);
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    std::vector<std::string> warnings;
+    const std::string bad = "[event]\ntitle = Bad\n[race1]\ncourse = tsukuba\nlaps = 1\nfuel_usage_scale = 3x\n";
+    CHECK(db::parse_fuel_usage_scales(bad, 1, &warnings) == std::vector<FuelUsageSetting>{FuelUsageSetting::Default});
+    CHECK(!warnings.empty() && warnings[0].find("fuel_usage_scale") != std::string::npos);
+}
+
+TEST(disc_mod_event_tire_wear_scale_and_legacy) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+    ModEventFlow m(*disc, "wearscale",
+        "[event]\ntitle = Wear Scale\nleague = r/beginner/beginner\nprizes = 1000\n"
+        "[field]\nopponents = civic_sir2_92\n"
+        "[race1]\ncourse = tsukuba\nlaps = 1\ntire_wear_scale = 2x\nfuel_usage_scale = 4x\n"
+        "[race2]\ncourse = tsukuba\nlaps = 1\ntire_wear = on\n"
+        "[race3]\ncourse = tsukuba\nlaps = 1\ntire_wear = off\n"
+        "[race4]\ncourse = tsukuba\nlaps = 1\ntire_wear = off\ntire_wear_scale = 1x\nfuel_usage_scale = 1x\n");
+    CHECK(m.f->gt_mode_with_a_car());
+    const std::shared_ptr<menu::GameNatives> n = menu::natives_of(*m.f->rt);
+    db::SpecDb& sdb = *n->db().db;
+    const auto* r1 = sdb.mod_events().rules("am_x_m_wearscale_0001");
+    const auto* r4 = sdb.mod_events().rules("am_x_m_wearscale_0004");
+    CHECK(r1 && r1->tire_wear == TireWearSetting::Two && r1->fuel_usage == FuelUsageSetting::Four);
+    CHECK(r4 && r4->tire_wear == TireWearSetting::One && r4->fuel_usage == FuelUsageSetting::One);
+    const ByteSpan row2 = m.row("am_x_m_wearscale_0002");
+    const ByteSpan row3 = m.row("am_x_m_wearscale_0003");
+    CHECK(race::has_wear_curve(row2));
+    CHECK(std::all_of(row3.begin() + 0x6B, row3.begin() + 0x74, [](u8 b) { return b == 0; }));
+}
+
 // What the Event creator offers on the disc: a part of every category the shops have for a car, each that fits it, and an event
 // made of them (as the creator writes it) loaded with no warning.
 TEST(disc_mod_event_creator_choices) {
@@ -1100,4 +1188,117 @@ TEST(mod_event_creator_keeps_level_and_languages) {
         if (d.id == "plain") CHECK(text.find("level") == std::string::npos && text.find("title.") == std::string::npos);
     }
     std::filesystem::remove_all(dir);
+}
+
+TEST(mod_event_opponent_room) {
+    CHECK(db::mod_race_opponent_room(false) == 31);
+    CHECK(db::mod_race_opponent_room(true) == 5);
+    gt3r::data::ModEventRace r;
+    CHECK(db::mod_race_opponent_count(r, false) == 5);
+    CHECK(db::mod_race_opponent_count(r, true) == 5);
+    r.cars = 0;
+    CHECK(db::mod_race_opponent_count(r, false) == 0);
+    r.cars = 31;
+    CHECK(db::mod_race_opponent_count(r, false) == 31);
+    CHECK(db::mod_race_opponent_count(r, true) == 5);
+    r.cars = 32;
+    CHECK(db::mod_race_opponent_count(r, false) == 31);
+}
+
+TEST(disc_mod_event_many_opponents) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+    gt3r::data::ModEventDef d;
+    d.id = "many", d.title = "Many", d.league = db::mod_event_league(db::ModEventHall::Beginner);
+    d.field = {{"civic_sir2_92", 0xFFFFFFFFu}};
+    gt3r::data::ModEventRace r;
+    r.course = "tsukuba", r.laps = 1, r.cars = 31;
+    d.races = {r};
+    ModEventFlow m(*disc, "many", gt3r::data::format_mod_event(d));
+    CHECK(m.f->gt_mode_with_a_car());
+    const std::shared_ptr<menu::GameNatives> n = menu::natives_of(*m.f->rt);
+    const db::ModEventStatus* st = nullptr;
+    for (const db::ModEventStatus& s : n->db().db->mod_events().statuses()) st = &s;
+    CHECK(st && st->loaded() && st->warnings.empty());
+    const ByteSpan row = m.row("am_x_m_many_0001");
+    CHECK(row.size() > 0x3E && row[0x3E] == 32);
+    gt3r::Volume* v = &disc->volume();
+    const db::RaceEvents events(*n->db().db, [v](const std::string& path) -> std::optional<Bytes> {
+        const gt3r::Volume::Entry* e = v->find(path);
+        return e ? std::optional<Bytes>(v->read(*e)) : std::nullopt;
+    });
+    const std::optional<db::RaceEvent> e = events.event("am_x_m_many_0001");
+    CHECK(e && e->grid == 32);
+    menu::RaceRequest q;
+    q.sequence = "solo_event", q.race = "am_x_m_many_0001", q.car = "civic_sir2_92";
+    if (e) {
+        CHECK(sim::ai::grid_places(events, *e, q) == 32);
+        CHECK(sim::ai::grid_for(events, q, 1u).size() == 32);
+        // A mod event's own larger grid survives the GT Mode setting; the setting raises it when larger.
+        CHECK(sim::ai::grid_places(events, *e, q, 6) == 32);
+        CHECK(sim::ai::grid_places(events, *e, q, 32) == 32);
+    }
+    // A 32-car result finishing 7th: every row is kept, no prize, the save's top-six counter is untouched.
+    menu::RaceResult res;
+    res.kind = menu::RaceResult::Kind::Event, res.race = "am_x_m_many_0001", res.finished = true;
+    res.place = 6, res.time_ms = 60000, res.distance_m = 2000;
+    for (int i = 0; i < 32; ++i) {
+        menu::RaceResult::Finisher f;
+        f.entry = i == 6 ? 0 : (i < 6 ? i + 1 : i);
+        f.car = "civic_sir2_92", f.finished = true, f.time_ms = 60000 + u32(i) * 100;
+        res.order.push_back(f);
+    }
+    const u32 counted = m.f->rt->game().rank_counts[6];
+    CHECK(m.f->rt->race_finished(res) == 0);
+    CHECK(menu::quick_work(m.f->rt->game()).rows.size() == 32);
+    CHECK(menu::quick_work(m.f->rt->game()).get("playerGridNumber") == 6);
+    CHECK(m.f->rt->game().rank_counts[6] == counted);
+    CHECK(m.f->clean());
+
+    // A championship with six requested opponents warns and stays at six cars; omitted `cars` stays at five opponents.
+    gt3r::data::ModEventDef c;
+    c.id = "champmany", c.title = "ChampMany", c.league = db::mod_event_league(db::ModEventHall::Beginner);
+    c.championship = true;
+    c.field = {{"civic_sir2_92", 0xFFFFFFFFu}};
+    gt3r::data::ModEventRace cr;
+    cr.course = "tsukuba", cr.laps = 1, cr.cars = 6;
+    c.races = {cr, cr};
+    ModEventFlow cm(*disc, "champmany", gt3r::data::format_mod_event(c));
+    CHECK(cm.f->gt_mode_with_a_car());
+    const std::shared_ptr<menu::GameNatives> cn = menu::natives_of(*cm.f->rt);
+    const db::ModEventStatus* cs = nullptr;
+    for (const db::ModEventStatus& s : cn->db().db->mod_events().statuses()) cs = &s;
+    bool warned = false;
+    if (cs) for (const std::string& w : cs->warnings) warned = warned || w.find("at most 5 opponents") != std::string::npos;
+    CHECK(cs && cs->loaded() && warned);
+    const ByteSpan cr1 = cm.row("am_x_m_champmany_0201");
+    CHECK(cr1.size() > 0x3E && cr1[0x3E] == 6);
+    CHECK(cm.f->clean());
+}
+
+// A mod event asking for fewer opponents than the original five takes the GT Mode setting's floor of six cars.
+TEST(disc_mod_event_gt_mode_opponents_floor) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+    gt3r::data::ModEventDef d;
+    d.id = "small", d.title = "Small", d.league = db::mod_event_league(db::ModEventHall::Beginner);
+    d.field = {{"civic_sir2_92", 0xFFFFFFFFu}};
+    gt3r::data::ModEventRace r;
+    r.course = "tsukuba", r.laps = 1, r.cars = 3;
+    d.races = {r};
+    ModEventFlow m(*disc, "small", gt3r::data::format_mod_event(d));
+    CHECK(m.f->gt_mode_with_a_car());
+    const std::shared_ptr<menu::GameNatives> n = menu::natives_of(*m.f->rt);
+    gt3r::Volume* v = &disc->volume();
+    const db::RaceEvents events(*n->db().db, [v](const std::string& path) -> std::optional<Bytes> {
+        const gt3r::Volume::Entry* e = v->find(path);
+        return e ? std::optional<Bytes>(v->read(*e)) : std::nullopt;
+    });
+    const std::optional<db::RaceEvent> e = events.event("am_x_m_small_0001");
+    CHECK(e && e->grid == 4);
+    if (!e) return;
+    menu::RaceRequest q;
+    q.sequence = "solo_event", q.race = "am_x_m_small_0001", q.car = "civic_sir2_92";
+    CHECK(sim::ai::grid_places(events, *e, q) == 4);
+    CHECK(sim::ai::grid_places(events, *e, q, 6) == 6);
 }
