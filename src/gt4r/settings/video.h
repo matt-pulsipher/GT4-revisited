@@ -41,6 +41,7 @@
 //   generate_mod_lods = off  ; on: auto-generate LOD 1/2 for single-LOD high-poly .glb mod cars when car_detail is original or high
 //   draw_distance = original ; original: the game's visibility lists and far plane | unlimited: full course scenery (proxies filtered)
 //   showroom_wheels = on     ; on: cars up close in races get the car menus' rims and tires (phones and tablets: off)
+//   engine_curve_peaks = off ; on: the settings' engine curve page marks each curve's peak and its engine speed (ours)
 
 #include "platform/aspect.h"
 #include "render/car_reflections.h"
@@ -109,6 +110,9 @@ struct Video {
     std::optional<CarDetail> car_detail; // none: automatic (App::car_detail; taken at each picture)
     bool generate_mod_lods = false; // (auto-generate LOD 1/2 for single-LOD high-poly .glb mod cars; taken as a race loads)
     DrawDistance draw_distance = DrawDistance::Original; // (taken at each picture)
+    // The engine curve page (setting's EngineCurbePopup): a dotted line from each curve's peak to the engine speed axis and the
+    // speed there (app/menu_page_drawer.h engine_peak); not the game's, so off by default.
+    bool engine_curve_peaks = false;
     std::optional<int> msaa; // none: automatic (App::msaa)
     int anisotropy = 4;
     std::optional<float> render_scale; // none: automatic

@@ -249,7 +249,7 @@ TEST(disc_menu_car_charts) {
     Disc* disc = gt4_disc();
     if (!disc || !sim::Program::load(*disc).known()) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     Flow f(*disc);
-    CHECK(f.boot_to_title());
+    CHECK(f.boot_to_title(true));
     script::Vm& vm = f.rt->vm();
     const std::vector<Value> car{Value::string("ka_01"), Value::integer(0)};
     const Value cg = vm.call(vm.lookup("main::menu::MCarGarage"), car);

@@ -70,6 +70,7 @@ Video Video::load(const gt3r::IniDocument& c) {
     v.texture_packs = flag(c, "texture_packs", v.texture_packs);
     v.texture_compression = flag(c, "texture_compression", v.texture_compression);
     v.showroom_wheels = flag(c, "showroom_wheels", v.showroom_wheels);
+    v.engine_curve_peaks = flag(c, "engine_curve_peaks", v.engine_curve_peaks);
     if (const auto t = c.get(kSection, "car_detail"))
         v.car_detail = gt3r::render::parse_car_detail(*t);
     v.generate_mod_lods = flag(c, "generate_mod_lods", v.generate_mod_lods);
@@ -125,6 +126,7 @@ void Video::save(gt3r::IniDocument& c) const {
     on_off("texture_packs", texture_packs, was.texture_packs);
     on_off("texture_compression", texture_compression, was.texture_compression);
     on_off("showroom_wheels", showroom_wheels, was.showroom_wheels);
+    on_off("engine_curve_peaks", engine_curve_peaks, was.engine_curve_peaks);
     if (car_detail != was.car_detail) c.set(kSection, "car_detail", car_detail ? word(*car_detail) : "auto");
     on_off("generate_mod_lods", generate_mod_lods, was.generate_mod_lods);
     if (draw_distance != was.draw_distance) c.set(kSection, "draw_distance", word(draw_distance));

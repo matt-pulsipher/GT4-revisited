@@ -597,6 +597,81 @@ private:
         SDL_RenderGeometry(r_, nullptr, v.data(), int(v.size()), index.data(), int(index.size()));
     }
 
+    // (GT4R's own, not the program's; with [video] engine_curve_peaks on) The engine curve page's graphs (setting's EngineCurbePopup, `Pane::Graph::power_gf`
+    // and `torque_gf`): a dotted line from each curve's peak down to the engine speed axis, in the curve's colour, and the
+    // engine speed there at its foot, read from the axis' ends (`Pane::minRPM`, `maxRPM`). The power's label on the axis,
+    // the torque's a line above it, so that close peaks do not cover each other.
+    void engine_peak(const LiveWidget& live, const Widget& w, const Rect& at, float opacity) {
+        if (!app_ || !app_->video().engine_curve_peaks) return; // ([video] engine_curve_peaks)
+        const bool power = live.name == "power_gf";
+        if (!power && live.name != "torque_gf") return;
+        const LiveWidget* page = const_cast<LiveWidget&>(live).page();
+        if (!page || page->name != "EngineCurbePopup") return;
+        std::shared_ptr<LiveWidget> lo, hi;
+        const LiveWidget* pane = live.parent_widget();
+        for (; pane && !(lo = pane->child("minRPM")); pane = pane->parent_widget()) {}
+        if (!pane || !(hi = pane->child("maxRPM"))) return;
+        const std::optional<float> lo_rpm = menu::axis_number(lo->data.text("text")), hi_rpm = menu::axis_number(hi->data.text("text"));
+        if (!lo_rpm || !hi_rpm) return; // (an axis label that is not a plain number: no peak rather than a wrong one)
+        const float rpm0 = *lo_rpm, rpm1 = *hi_rpm;
+        const menu::GraphFaceSettings g = menu::graph_face_settings(w);
+        if (g.points.size() < 2 || rpm1 <= rpm0) return;
+        size_t k = 0;
+        for (size_t i = 1; i < g.points.size(); ++i)
+            if (g.points[i].y > g.points[k].y) k = i;
+        const menu::GraphPoint p = g.points[k];
+        if (p.y <= 0 || p.x < 0 || p.x > 1) return;
+
+        // Dashes 4 of the page long, 3 apart, 1 wide, as the graph's own segments are drawn.
+        const SDL_FColor c{g.color.r / 255.0f, g.color.g / 255.0f, g.color.b / 255.0f, g.color.a / 255.0f * opacity};
+        const float half = 0.5f * scale_, x = at.x + p.x * at.w;
+        std::vector<SDL_Vertex> v;
+        std::vector<int> index;
+        for (float y = p.y * at.h; y > 0; y -= 7.0f) {
+            const SDL_FPoint a = to_screen(x, at.y + y), b = to_screen(x, at.y + std::max(y - 4.0f, 0.0f));
+            const float dx = b.x - a.x, dy = b.y - a.y, len = std::sqrt(dx * dx + dy * dy);
+            if (len <= 0) continue;
+            const float ox = half * dy / len, oy = half * dx / len;
+            const int base = int(v.size());
+            v.push_back({{a.x + ox, a.y - oy}, c, {0, 0}});
+            v.push_back({{a.x - ox, a.y + oy}, c, {0, 0}});
+            v.push_back({{b.x + ox, b.y - oy}, c, {0, 0}});
+            v.push_back({{b.x - ox, b.y + oy}, c, {0, 0}});
+            index.insert(index.end(), {base, base + 1, base + 2, base + 1, base + 3, base + 2});
+        }
+        if (!v.empty()) {
+            SDL_SetRenderDrawBlendMode(r_, SDL_BLENDMODE_BLEND);
+            SDL_RenderGeometry(r_, nullptr, v.data(), int(v.size()), index.data(), int(index.size()));
+        }
+
+        // The label: in the axis labels' font, smaller, upright (out of the graph's `scale {1 -1}`), beside the line on
+        // the side with room.
+        const std::string font = lo->data.text("font", "hn_14");
+        const float scale = 0.75f * (lo->data.has("scale_y") ? lo->data.number("scale_y") : 1.0f), h = font_line_height(font) * scale;
+        const menu::Point foot = m_.apply(x, at.y), top = m_.apply(x, at.y + at.h);
+        const float bottom = std::max(foot.y, top.y), row = power ? 0.0f : 1.0f;
+        const bool right = p.x > 0.75f;
+        char s[32];
+        std::snprintf(s, sizeof s, "%d rpm", int(std::lround(rpm0 + p.x * (rpm1 - rpm0))));
+        auto prop = [](const char* name, const char* type, std::vector<std::string> values) {
+            menu::Property q;
+            q.name = name, q.type = type, q.values = std::move(values);
+            return q;
+        };
+        char sc[16];
+        std::snprintf(sc, sizeof sc, "%g", double(scale));
+        Widget label;
+        label.type = "TextFace";
+        label.properties = {prop("text", "string", {s}), prop("font", "string", {font}), prop("scale_x", "digit", {sc}), prop("scale_y", "digit", {sc}),
+                            prop("align", "digit", {right ? "2" : "0"}),
+                            prop("text_color", "RGBA", {std::to_string(g.color.r), std::to_string(g.color.g), std::to_string(g.color.b), std::to_string(g.color.a)})};
+        const Rect box = right ? Rect{foot.x - 3 - 160, bottom - h * (row + 1) - 2, 160, h} : Rect{foot.x + 3, bottom - h * (row + 1) - 2, 160, h};
+        const Affine was = m_;
+        m_ = Affine{};
+        text(label, box, opacity, box);
+        m_ = was;
+    }
+
     // A frame (mFrameImageFace, 0x298288): nine parts about its frame_width x frame_height (menu::frame_parts), each its
     // picture stretched over it in the face's colour; with four, each part's corners have the face's own colours there
     // (0x2979A8). A part without a picture is filled with the colour.
@@ -1065,7 +1140,10 @@ private:
             text(w, at, face, clip, &live, t == "InputTextFace" && (state & menu::kFocus));
         else if (t == "ColorChipFace") {
             chip(w, at, face, colors);
-        } else if (t == "GraphFace") graph(w, at, face);
+        } else if (t == "GraphFace") {
+            graph(w, at, face);
+            engine_peak(live, w, at, face);
+        }
         else if (t == "FlashFace") {
             // (Cut to the face's rectangle: 0x272C60's clip.)
             const Rect own = menu::cut(clip, bounds(at));

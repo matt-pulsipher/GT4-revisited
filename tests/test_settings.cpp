@@ -276,6 +276,8 @@ TEST(settings_video_round_trip) {
     v.car_detail = CarDetail::High;
     v.generate_mod_lods = true;
     v.draw_distance = DrawDistance::Unlimited;
+    CHECK(!v.engine_curve_peaks); // (off unless the player asks)
+    v.engine_curve_peaks = true;
     v.msaa = 8, v.anisotropy = 16, v.render_scale = 1.25f, v.gamma = 1.15f, v.aspect = gt3r::platform::Aspect::Classic, v.gpu = Gpu::Gles;
     v.split_side_by_side = true;
     v.thermal = false;

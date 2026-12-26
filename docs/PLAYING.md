@@ -298,6 +298,7 @@ smoke_picture = auto     ; auto (phones and tablets: smaller) | full | smaller (
 car_reflection_method = auto ; auto (phones and tablets: triangle) | pixel | triangle
 menu_models = screen     ; screen (at the 3D resolution) | console (640x448)
 menu_car_stage = auto    ; auto (phones and tablets: smaller) | full | smaller (Menu car reflections: Enhanced, Original)
+engine_curve_peaks = off ; on: the car settings' engine curve marks each curve's peak and its rpm
 gpu = auto               ; auto | gles | gles_driver | off
 texture_packs = on       ; on | off
 car_detail = auto        ; auto (the benchmark's, else original) | original (the game's own rule) | high (more while the frame rate holds) | full (every car's nearest model)

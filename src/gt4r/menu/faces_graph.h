@@ -8,6 +8,8 @@
 #include "gt4r/script/vm.h"
 #include "gt4r/sim/car_spec.h"
 
+#include <optional>
+#include <string_view>
 #include <vector>
 
 namespace gt4r::menu {
@@ -25,6 +27,10 @@ struct GraphFaceSettings {
 };
 // Throws nothing: a face without points has none.
 GraphFaceSettings graph_face_settings(const Widget& face);
+
+// A graph axis label's number (the engine curve page's `minRPM` / `maxRPM` text): the whole text, spaces aside, one plain
+// number; anything else (empty, a unit, a separator) none, so nothing is read from it.
+std::optional<float> axis_number(std::string_view text);
 
 // The segments a graph draws, as pairs of points (0x218548 / 0x218740).
 std::vector<std::pair<GraphPoint, GraphPoint>> graph_segments(const GraphFaceSettings& s);

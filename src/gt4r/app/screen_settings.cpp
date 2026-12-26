@@ -450,6 +450,7 @@ private:
             ts.enabled = cinema_ok;
             if (!note.empty()) ts.tag = note;
         }
+        rows_.choice("Engine curve peaks", {"Off", "On"}, v.engine_curve_peaks, [set](size_t i) { set([&](auto& n) { n.engine_curve_peaks = i == 1; }); });
         rows_.choice("Loading pages", {"Quick", "Original"}, !v.quick_loading, [set](size_t i) { set([&](auto& n) { n.quick_loading = i == 0; }); });
 
         std::vector<std::pair<std::string, std::string>> gpus{{"0", automatic_renderer(app)}};

@@ -458,3 +458,14 @@ TEST(menu_graph_face) {
     s = menu::graph_face_settings(face->data);
     CHECK(s.strip && menu::graph_segments(s).size() == 2);
 }
+
+// The engine curve page's axis labels (`minRPM`, `maxRPM`): a plain number only, so a label with a unit or a separator gives
+// no peak instead of a wrong engine speed.
+TEST(menu_graph_axis_number) {
+    CHECK(menu::axis_number("1000") && near(*menu::axis_number("1000"), 1000));
+    CHECK(menu::axis_number(" 8500 ") && near(*menu::axis_number(" 8500 "), 8500));
+    CHECK(!menu::axis_number(""));
+    CHECK(!menu::axis_number("1,000"));
+    CHECK(!menu::axis_number("8000rpm"));
+    CHECK(!menu::axis_number("x1000"));
+}
