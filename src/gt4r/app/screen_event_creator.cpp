@@ -136,6 +136,7 @@ public:
         db::SpecDb* sdb = app.db();
         if (!sdb || !app.vfs()) throw FormatError("This disc's database is not read yet.");
         if (sdb->prologue()) throw FormatError("Gran Turismo 4 Prologue has no Gran Turismo mode to add events to.");
+        language_ = menus_config(app, "boot").language;
         cars_ = CarCatalog::of(app);
         read_disc(app);
         read_events();
@@ -372,7 +373,8 @@ private:
         r.action("New event", "", "make a new event", [this] { go_ = [this] { new_event(); }; });
         for (size_t i = 0; i < events_.size(); ++i) {
             const gt3r::data::ModEventDef& d = events_[i];
-            r.action(d.title.empty() ? d.id : d.title, (d.championship ? "Championship, " : "") + count_of(d.races.size(), "race", "races"),
+            const std::string& title = gt3r::data::mod_event_title(d, language_);
+            r.action(title.empty() ? d.id : title, (d.championship ? "Championship, " : "") + count_of(d.races.size(), "race", "races"),
                      "edit it", [this, i] { go_ = [this, i] { edit_event(i); }; });
         }
     }
@@ -813,8 +815,8 @@ private:
             const int sel = p.rows.selected - 1;
             if (sel >= 0 && sel < int(events_.size())) {
                 const gt3r::data::ModEventDef& d = events_[size_t(sel)];
-                line(d.title, colors::kAccent);
-                if (!d.description.empty()) line(d.description, colors::kDim);
+                line(gt3r::data::mod_event_title(d, language_), colors::kAccent);
+                if (const auto& about = gt3r::data::mod_event_description(d, language_); !about.empty()) line(about, colors::kDim);
                 y += 6;
                 line(destination(d.league), colors::kDim);
                 std::string races;
@@ -1034,6 +1036,7 @@ private:
     }
 
     App& app_;
+    std::string language_;
     std::shared_ptr<CarCatalog> cars_;
     std::vector<std::pair<std::string, std::string>> courses_; // label, name
     std::map<std::string, std::vector<Version>> versions_;    // per car: the disc's versions of it

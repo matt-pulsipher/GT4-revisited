@@ -46,6 +46,8 @@ std::string mod_event_destination(const std::string& league, const std::string& 
 std::string mod_event_list(const std::string& league);
 // A one-make league's dealer key, lower-case ("dealer:Ford": "ford"); "" for any other league.
 std::string mod_event_dealer(const std::string& league);
+// The series stem for a mod event: `<prefix>_x_<mod>_<id>` capped at 26 chars (with `_e`/`_n`/`_h` preserved when `level` is easy/normal/hard).
+std::string series_stem(const std::string& league, const std::string& mod, const std::string& id, const std::string& level = {});
 
 struct ModEventStatus {
     std::string mod, file, series, error; // error empty: loaded
@@ -55,6 +57,8 @@ struct ModEventStatus {
 
 struct ModEventSeries {
     std::string series, mod, title, description;
+    std::map<std::string, std::string> titles, descriptions; // localized by uppercase lang code
+    std::string level;               // optional difficulty level: "easy", "normal", "hard", or ""
     std::string league;              // the file's league page ("r/beginner/beginner"), as written
     std::string item;                // the code the league's list gets: the championship's, else the first race's
     std::string picture, icon;       // host PNG paths (optional): flyer (640x285) and league ticket (296x132)

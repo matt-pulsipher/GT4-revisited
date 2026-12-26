@@ -12,6 +12,7 @@
 #include "gt4r/menu/project.h"
 #include "gt4r/menu/stage_motion.h"
 #include "gt4r/race/car_visual.h"
+#include "gt4r/race/mod_car_body.h"
 #include "render/view3d.h"
 
 #include <SDL3/SDL_render.h>
@@ -80,6 +81,7 @@ private:
         // Waiting for a worker (start): what it was asked for, read and built once a worker is free.
         bool waiting = false;
         std::string code, wing, wheel;
+        race::AxleWheels wheels; // each axle's rim (wheel: the front's)
         int color = 0;
         bool per_pixel = false; // the reflections per pixel (App::per_pixel_reflections)
         race::CarVisual::Shadow shadow;                         // the shadow's look last set
@@ -156,6 +158,7 @@ private:
     std::map<const menu::LiveWidget*, Face> faces_;
     u64 frame_ = 0, motion_frame_ = 0;
     u64 shown_ = 0; // the pictures shown (begin_frame calls): a menu frame can be shown more than once
+    u32 mods_seen_ = 0;
     std::map<std::string, std::string> models_; // car label -> model file name
     std::map<u64, SDL_GPUTexture*> env_; // by image_key
     std::vector<gt3r::render::DrawItem> items_;
