@@ -17,6 +17,8 @@ Please report issues with this adaptation to [GT4 Revisited](https://github.com/
 - Suspend a single-player GT4 race and resume it later in the same build. Your career save carries over separately. Thanks to @aozerbe (#739).
 - On a touchscreen, tap **Resume** or **Delete** on the suspended race screen (#749).
 - Quick races and custom events can run without opponents (#729).
+- Quick Race and mod events offer **Tire wear** `Default / 1x / 2x / 4x`, including forced wear on races that had none (not on dirt, snow or courses without pits).
+- Quick Race and mod events offer **Fuel usage** `Default / 1x / 2x / 4x`, including forced fuel use on races that had none (not on dirt, snow or courses without pits).
 - The disc screen identifies more regional releases and flags untested images. See the [tested discs](https://github.com/matt-pulsipher/GT4-revisited#discs) and [player guide](PLAYING.md).
 - The game can read more original replays and best laps from PS2 saves.
 
