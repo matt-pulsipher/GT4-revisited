@@ -767,6 +767,24 @@ TEST(mod_event_creator_files) {
     std::filesystem::remove_all(dir, ec);
 }
 
+// A prize car's paint by name in the file: read as a name, resolved for the creator, and written back as one.
+TEST(mod_event_prize_paint_names) {
+    const std::string ini = "[event]\ntitle = Names\nleague = beginner\nprize_cars = a:Pink Mist, b:2, c, d:Team 7 ; a note\n[race1]\ncourse = tsukuba\n";
+    CHECK((db::mod_event_prize_paints(ini) == std::vector<std::string>{"Pink Mist", "", "", "Team 7"}));
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "gt4r_test_prize_names";
+    std::filesystem::create_directories(dir / "events");
+    CHECK(gt3r::write_host_file((dir / "events" / "names.ini").string(), Bytes(ini.begin(), ini.end())));
+    const auto defs = db::read_mod_event_folder(dir.string(), nullptr, [](const std::string&, const std::string& name) { return name == "Team 7" ? 9 : -1; });
+    CHECK(defs.size() == 1 && defs[0].prize_cars.size() == 4);
+    if (defs.size() == 1 && defs[0].prize_cars.size() == 4) {
+        CHECK(defs[0].prize_cars[0].paint == -1 && defs[0].prize_cars[1].paint == 2 && defs[0].prize_cars[3].paint == 9);
+        const std::string text = db::mod_event_text(defs[0], [](const std::string&, int paint) { return paint == 9 ? std::string("Team 7") : std::string(); });
+        CHECK((db::mod_event_prize_paints(text) == std::vector<std::string>{"", "", "", "Team 7"}));
+    }
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+}
+
 // What the Event creator offers on the disc: a part of every category the shops have for a car, each that fits it, and an event
 // made of them (as the creator writes it) loaded with no warning.
 TEST(disc_mod_event_creator_choices) {
