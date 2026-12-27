@@ -56,6 +56,10 @@ void DriveCamera::reset(const CarState& car) {
     shake_pitch_ = {}, shake_yaw_ = {};
     for (Spring& j : jolt_) j = {};
     wobble_pitch_ = {}, wobble_yaw_ = {}, shake_side_ = {}, shake_heave_ = {};
+    fov_speed_ = accel_long_filtered_ = shake_phase_ = shake_roughness_ = 0;
+    prev_speed_ = car.speed;
+    prev_wheel_travel_ = 0;
+    for (const WheelState& wheel : car.wheels) prev_wheel_travel_ += wheel.travel * 0.25f;
 }
 
 float DriveCamera::draw() {
@@ -79,6 +83,22 @@ void DriveCamera::Shaker::step(float input) {
 bool DriveCamera::aside() const { return std::fabs(side_) > 5.0f || std::fabs(look_) > 0.35f; }
 
 void DriveCamera::step(const CarState& car, float h) {
+    if (h > 0.0f) {
+        const float speed_kmh = 3.6f * std::fabs(car.speed);
+        const float speed_t = std::clamp((speed_kmh - 30.0f) / 150.0f, 0.0f, 1.0f);
+        const float speed_target = speed_t * speed_t * (3.0f - 2.0f * speed_t);
+        const float alpha = 1.0f - std::exp(-10.0f * h);
+        fov_speed_ += (speed_target - fov_speed_) * alpha;
+        accel_long_filtered_ += ((car.speed - prev_speed_) / h - accel_long_filtered_) * alpha;
+        float wheel_travel = 0;
+        for (const WheelState& wheel : car.wheels) wheel_travel += wheel.travel * 0.25f;
+        const float roughness = std::clamp(std::fabs(car.accel_up) / 9.81f + std::fabs(wheel_travel - prev_wheel_travel_) * 10.0f, 0.0f, 1.0f);
+        shake_roughness_ += (roughness - shake_roughness_) * alpha;
+        prev_wheel_travel_ = wheel_travel;
+        shake_phase_ = std::fmod(shake_phase_ + 2.0f * kPi * 11.0f * h, 2.0f * kPi);
+    }
+    prev_speed_ = car.speed;
+
     // The chase view's heading follows the car's through a spring of 120 / 15, its pitch through
     // one of 20 / 10. (Prologue's heading: 30 / 10, 0x47E478 and 0x47E480 in SCAJ-20066, stepped at 0x2DACE0.)
     const float e = wrap(car_heading(car) - heading_);
@@ -182,6 +202,18 @@ ViewPose DriveCamera::pose(const CarState& car, const Mat4& body, std::span<cons
     ViewPose p;
     p.on_board = true;
     const RVec origin{body.at(0, 3), body.at(1, 3), body.at(2, 3)};
+    const auto adjust_eye = [&](RVec eye) {
+        const float back = 0.03f * sense_of_speed_intensity_ * std::clamp(accel_long_filtered_ / 9.81f, -1.0f, 1.0f);
+        return eye - v3(car.forward) * back;
+    };
+    const auto adjust_fov = [&](float base) {
+        const float scale = 1.0f + 0.20f * sense_of_speed_intensity_ * fov_speed_;
+        return 2.0f * std::atan(std::tan(base * 0.5f) * scale);
+    };
+    const auto shake_eye = [&](RVec eye, const RVec& right, const RVec& up) {
+        const float amplitude = sense_of_speed_intensity_ * fov_speed_ * (0.001f + 0.004f * shake_roughness_);
+        return eye + right * (amplitude * std::sin(shake_phase_)) + up * (amplitude * std::sin(shake_phase_ + 1.2f));
+    };
     CameraMount m;
     const bool far_chase = mount == kFarChase, in_car_view = in_car(mount);
     if (far_chase) mount = kChase;
@@ -196,9 +228,9 @@ ViewPose DriveCamera::pose(const CarState& car, const Mat4& body, std::span<cons
         const RVec level{std::sin(heading), 0, std::cos(heading)};
         const RVec right = render::cross(level, {0, 1, 0});
         const RVec ahead = turn(level, right, -down * kPi / 180.0f), up = render::cross(right, ahead);
-        p.eye = origin + RVec{0, high, 0} - level * back;
+        p.eye = shake_eye(adjust_eye(origin + RVec{0, high, 0} - level * back), right, up);
         p.view = view_of(p.eye, right, up, ahead);
-        p.fov = kOnBoardAngle;
+        p.fov = adjust_fov(kOnBoardAngle);
         return p;
     }
     if (mount >= 0 && size_t(mount) < mounts.size() && mounts[size_t(mount)].flags != 0) m = mounts[size_t(mount)];
@@ -215,9 +247,9 @@ ViewPose DriveCamera::pose(const CarState& car, const Mat4& body, std::span<cons
         const RVec right = render::cross(level, {0, 1, 0});
         const RVec ahead = turn(level, right, pitch), up = render::cross(right, ahead);
         // (The place is in the model's frame: x right, y up, the front at -z.)
-        p.eye = origin + right * m.pos.x + up * m.pos.y - ahead * m.pos.z;
+        p.eye = shake_eye(adjust_eye(origin + right * m.pos.x + up * m.pos.y - ahead * m.pos.z), right, up);
         p.view = view_of(p.eye, right, up, ahead);
-        p.fov = kOnBoardAngle;
+        p.fov = adjust_fov(kOnBoardAngle);
         p.body_hidden = false;
         return p;
     }
@@ -225,7 +257,7 @@ ViewPose DriveCamera::pose(const CarState& car, const Mat4& body, std::span<cons
     RVec right = v3(car.right), up = v3(car.up), ahead = v3(car.forward);
     if (mount != kInCar && (m.flags & 4) == 0) // (the side and heave shakers move a place without bit 2: 0x37B6BC)
         m.pos.x += 2 * std::clamp(shake_side_.x, -1.0f, 1.0f), m.pos.y -= 2 * std::clamp(shake_heave_.x, -1.0f, 1.0f);
-    p.eye = origin + right * m.pos.x + up * m.pos.y - ahead * m.pos.z;
+    p.eye = adjust_eye(origin + right * m.pos.x + up * m.pos.y - ahead * m.pos.z);
     if (mount == kInCar) {
         // (the simulation's sway, read at 0x34A760; Prologue's in-car view, 0x2F8FC0 in SCAJ-20066, has only the shake)
         const float nod = prologue_ ? 0.0f : car.nod_given ? car.nod : nod_;
@@ -265,7 +297,9 @@ ViewPose DriveCamera::pose(const CarState& car, const Mat4& body, std::span<cons
             ahead = turn(ahead, right, -wpitch), up = turn(up, right, -wpitch);
         }
         p.fov = m.zoom > 0.1f && std::isfinite(m.zoom) ? 2 * std::atan(1.0f / m.zoom) : kOnBoardAngle;
+        if (mount == kBumper || mount == kRoof) p.fov = adjust_fov(p.fov);
     }
+    p.eye = shake_eye(p.eye, right, up);
     p.view = view_of(p.eye, right, up, ahead);
     p.body_hidden = (m.flags & 2) == 0 || (spec_ii_ && look_back && mount >= kSpecBonnet);
     return p;

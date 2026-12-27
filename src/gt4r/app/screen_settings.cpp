@@ -39,6 +39,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <thread>
 
@@ -764,6 +765,15 @@ private:
         rows_.heading("Races");
         config_row(app, "Views", "cameras", "race_views", {{"original", "Original views"}, {"all", "All"}}, "original");
         config_row(app, "Camera shake", "cameras", "in_car_shake", {{"off", "Off"}, {"on", "Original"}}, "on");
+        const std::string speed_value = app.config().get("cameras", "sense_of_speed").value_or("0.5");
+        char* speed_end = nullptr;
+        float sense_of_speed = std::strtof(speed_value.c_str(), &speed_end);
+        if (speed_end == speed_value.c_str() || *speed_end != '\0' || !std::isfinite(sense_of_speed)) sense_of_speed = 0.5f;
+        sense_of_speed = std::clamp(sense_of_speed, 0.0f, 1.0f);
+        rows_.slider("Sense of Speed Intensity", sense_of_speed, 0.0f, 1.0f, 0.05f, settings::percent, [&app](float value) {
+            app.config().set("cameras", "sense_of_speed", std::to_string(std::clamp(value, 0.0f, 1.0f)));
+            app.save_config();
+        });
         your_cameras(app, cams);
         rows_.heading("Replays");
         // (screen_race.cpp: on, the Replay Theater's and the photo drive's Select opens Gran Turismo 4's own photo pause, as the

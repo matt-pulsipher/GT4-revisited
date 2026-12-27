@@ -118,6 +118,7 @@ public:
     void set_stick(float x, float y) { stick_x_ = x, stick_y_ = y; }
     // The in-car view's shake with the speed and the tires' slips (0x37A7A8); off: steady.
     void set_shake(bool on) { shake_on_ = on; }
+    void set_sense_of_speed_intensity(float value) { sense_of_speed_intensity_ = std::isfinite(value) ? std::clamp(value, 0.0f, 1.0f) : 0.5f; }
     // Turned aside (no mirror).
     bool aside() const;
     // The view from the car's place `mount` of `mounts`, for the body's frame `body`
@@ -172,6 +173,9 @@ private:
     Shaker shake_side_, shake_heave_;
     float shake_speed_ = 0;
     bool shake_on_ = true;
+    float sense_of_speed_intensity_ = 0.5f;
+    float fov_speed_ = 0, prev_speed_ = 0, accel_long_filtered_ = 0;
+    float shake_phase_ = 0, prev_wheel_travel_ = 0, shake_roughness_ = 0;
     u32 seed_ = 0x87654321u;
     float draw();
 };

@@ -120,6 +120,7 @@
 #include <deque>
 #include <bit>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <filesystem>
@@ -3910,7 +3911,11 @@ public:
         view_cut_ = true;
     }
     // [cameras] race_views: the game's three views, or ours as well; in_car_shake.
-    void set_view_options(bool all, bool shake) { all_views_ = all, camera_.set_shake(shake); }
+    void set_view_options(bool all, bool shake, float sense_of_speed) {
+        all_views_ = all, camera_.set_shake(shake);
+        sense_of_speed_intensity_ = std::isfinite(sense_of_speed) ? std::clamp(sense_of_speed, 0.0f, 1.0f) : 0.5f;
+        camera_.set_sense_of_speed_intensity(replaying_ ? 0.0f : sense_of_speed_intensity_);
+    }
     // Looking aside: the controller's left and right views, and a free right stick.
     void set_look(bool left, bool right, float x, float y) { camera_.set_sideways(left, right), camera_.set_stick(x, y); }
 
@@ -4434,6 +4439,7 @@ public:
             const bool own = viewing() && view_.ride_on();
             const bool high = mount == race::DriveCamera::kHighChase; // (at no place of the car's)
             if (own && mount != race::DriveCamera::kChase && !high && (size_t(mount) >= mounts.size() || mounts[size_t(mount)].flags == 0)) mount = race::DriveCamera::kInCar; // (a place the car does not have)
+            camera_.set_sense_of_speed_intensity(replaying_ ? 0.0f : sense_of_speed_intensity_);
             pose = camera_.pose(me, body, mounts, mount, own ? view_.look_back() : leaving < 0 && (look_back || setup_.look_back));
             if (!gt3_road_ && !race::DriveCamera::chase(mount) && !race::DriveCamera::in_car(mount)) pose.fov = race::shown_angle(pose.fov);
         }
@@ -4931,6 +4937,7 @@ private:
     std::optional<std::array<u8, 0x40>> bspec_start_; // the B-spec driver's record at the run's start
     race::PadRecord player_frame_; // the player's frame of this step (inputs_[0].pad)
     race::DriveCamera camera_;
+    float sense_of_speed_intensity_ = 0.5f;
     race::ReplayScript replay_script_;
     race::ReplayCamera replay_camera_;
     race::ViewPose tv_pose_;
@@ -5922,7 +5929,12 @@ public:
             results_asked_ = true, read_results_ahead(app);
         if (race_) {
             const auto word = [&](const char* key, const char* otherwise) { return gt3r::to_lower(app.config().get("cameras", key).value_or(otherwise)); };
-            race_->set_view_options(word("race_views", "original") == "all", word("in_car_shake", "on") != "off");
+            const std::string speed_value = app.config().get("cameras", "sense_of_speed").value_or("0.5");
+            char* speed_end = nullptr;
+            float sense_of_speed = std::strtof(speed_value.c_str(), &speed_end);
+            if (speed_end == speed_value.c_str() || *speed_end != '\0' || !std::isfinite(sense_of_speed)) sense_of_speed = 0.5f;
+            race_->set_view_options(word("race_views", "original") == "all", word("in_car_shake", "on") != "off",
+                                    std::clamp(sense_of_speed, 0.0f, 1.0f));
         }
         if (race_) race_->set_lap_named(settings_.display.config), race_->age_notice(dt);
         gt4_photo_pause_ = gt3r::to_lower(app.config().get("replays", "gt4_photo_pause").value_or("on")) != "off";

@@ -42,6 +42,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <optional>
 #include <string>
 
@@ -347,6 +348,10 @@ public:
     bool has_run() const { return !history_.empty(); }
     bool replaying() const { return replaying_; }
     bool replay_done() const { return replay_done_; }
+    void set_sense_of_speed_intensity(float value) {
+        sense_of_speed_intensity_ = std::isfinite(value) ? std::clamp(value, 0.0f, 1.0f) : 0.5f;
+        for (Half& h : half_) h.camera.set_sense_of_speed_intensity(replaying_ ? 0.0f : sense_of_speed_intensity_);
+    }
     float picture_cover() const {
         if (replaying_) return race::replay_end_cover(float(history_.size() - 1 - replay_at_) / 60);
         return setup_.skip > 0 ? 0 : race::start_cover(float(steps_) / 60, 1.0f); // 2 Player Battle's own dissolve
@@ -597,6 +602,7 @@ private:
             return h.camera.custom_pose(c, body, v.mounts(), *own, shape, h.look_back);
         }
         const int mount = replaying_ || race::DriveCamera::custom(h.mount) ? race::DriveCamera::kChase : h.mount;
+        h.camera.set_sense_of_speed_intensity(replaying_ ? 0.0f : sense_of_speed_intensity_);
         pose = h.camera.pose(c, body, world_->visual(i).mounts(), mount, h.look_back);
         if (!race::DriveCamera::chase(mount) && !race::DriveCamera::in_car(mount)) pose.fov = race::shown_angle(pose.fov);
         return pose;
@@ -652,7 +658,7 @@ private:
     race::ResultBoard::Words result_words_;
     race::StartType start_type_ = race::StartType::Ten;
     int start_seconds_ = 0, steps_ = 0;
-    float blend_ = 1;
+    float blend_ = 1, sense_of_speed_intensity_ = 0.5f;
     bool ran_ = false, replaying_ = false, replay_done_ = false, start_recorded_ = false;
     size_t replay_at_ = 0;
 };
@@ -739,6 +745,11 @@ public:
             }
             return;
         }
+        const std::string speed_value = app.config().get("cameras", "sense_of_speed").value_or("0.5");
+        char* speed_end = nullptr;
+        float sense_of_speed = std::strtof(speed_value.c_str(), &speed_end);
+        if (speed_end == speed_value.c_str() || *speed_end != '\0' || !std::isfinite(sense_of_speed)) sense_of_speed = 0.5f;
+        race_->set_sense_of_speed_intensity(sense_of_speed);
         if (!playing_any()) stop_feedback();
         else app.note_driving(); // (mouse steering: the arrow kept in view and in the window)
         if (paused_) {

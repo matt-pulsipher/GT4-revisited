@@ -709,6 +709,57 @@ TEST(drive_camera) {
     }
 }
 
+TEST(drive_camera_sense_of_speed) {
+    race::CarSpec spec;
+    race::CarState s = standing_car(spec, false);
+    std::vector<race::CameraMount> mounts(7);
+    mounts[0] = {{0, 1.0f, 0.2f}, 0, 0, 0, 2.0503f, 5};
+    mounts[1] = {{0, 1.7f, 6.0f}, 8, 0, 0, 2.699f, 2};
+    mounts[2] = {{0, 1.0f, 0.2f}, 0, 0, 0, 2.0503f, 5};
+    mounts[5] = {{0, 0.5f, 0.1f}, 0, 0, 0, 2.0503f, 5};
+    mounts[6] = {{0, 1.4f, 0.23f}, 0, 0, 0, 2.0503f, 0xF};
+    race::DriveCamera reference, camera;
+    reference.set_sense_of_speed_intensity(0);
+    camera.set_sense_of_speed_intensity(1);
+    reference.reset(s), camera.reset(s);
+    s.speed = 50;
+    s.accel_up = 9.81f;
+    reference.step(s, 0.1f), camera.step(s, 0.1f);
+    const gt3r::render::Mat4 body = race::body_matrix(s, spec);
+    const float fov_speed = 1.0f - std::exp(-1.0f);
+    const float expected_chase_fov = 2.0f * std::atan(std::tan(2.0f * std::atan(0.53418f) * 0.5f) * (1.0f + 0.20f * fov_speed));
+    for (int view : {race::DriveCamera::kChase, race::DriveCamera::kBumper, race::DriveCamera::kRoof})
+        CHECK(std::fabs(camera.pose(s, body, mounts, view, false).fov -
+                        (view == race::DriveCamera::kChase ? expected_chase_fov :
+                         2.0f * std::atan(std::tan(reference.pose(s, body, mounts, view, false).fov * 0.5f) * (1.0f + 0.20f * fov_speed)))) < 1e-5f);
+    CHECK(camera.pose(s, body, mounts, race::DriveCamera::kInCar, false).fov ==
+          reference.pose(s, body, mounts, race::DriveCamera::kInCar, false).fov);
+    CHECK(camera.pose(s, body, mounts, 2, false).fov == reference.pose(s, body, mounts, 2, false).fov);
+    const gt3r::render::Vec3 with_effect = camera.pose(s, body, mounts, race::DriveCamera::kChase, false).eye;
+    const gt3r::render::Vec3 without_effect = reference.pose(s, body, mounts, race::DriveCamera::kChase, false).eye;
+    const gt3r::render::Vec3 eye_delta{with_effect.x - without_effect.x, with_effect.y - without_effect.y, with_effect.z - without_effect.z};
+    const float longitudinal = gt3r::render::dot(eye_delta, {s.forward.x, s.forward.y, s.forward.z});
+    const gt3r::render::Vec3 shake_delta{eye_delta.x - s.forward.x * longitudinal, eye_delta.y - s.forward.y * longitudinal,
+                                         eye_delta.z - s.forward.z * longitudinal};
+    CHECK(std::fabs(longitudinal + 0.03f) < 1e-4f);
+    CHECK(gt3r::render::length(shake_delta) > 0.001f && gt3r::render::length(shake_delta) < 0.0071f);
+
+    race::DriveCamera clamped;
+    clamped.set_sense_of_speed_intensity(2.0f);
+    race::CarState start = s;
+    start.speed = 0;
+    clamped.reset(start), clamped.step(s, 0.1f);
+    CHECK(std::fabs(clamped.pose(s, body, mounts, race::DriveCamera::kChase, false).fov -
+                    camera.pose(s, body, mounts, race::DriveCamera::kChase, false).fov) < 1e-5f);
+
+    camera.reset(s);
+    const gt3r::render::Vec3 reset_eye = camera.pose(s, body, mounts, race::DriveCamera::kChase, false).eye;
+    reference.reset(s);
+    const gt3r::render::Vec3 reference_eye = reference.pose(s, body, mounts, race::DriveCamera::kChase, false).eye;
+    CHECK(std::fabs(reset_eye.x - reference_eye.x) < 1e-5f && std::fabs(reset_eye.y - reference_eye.y) < 1e-5f &&
+          std::fabs(reset_eye.z - reference_eye.z) < 1e-5f);
+}
+
 // Prologue's driving views: each looks ahead, the third from 7 m behind and 2.7 m above, 15 degrees down, with the car's own
 // heading at once; the chase view follows a turn more slowly than Gran Turismo 4's; the in-car view does not nod.
 TEST(drive_camera_prologue) {
