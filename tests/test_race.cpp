@@ -727,11 +727,10 @@ TEST(drive_camera_sense_of_speed) {
     reference.step(s, 0.1f), camera.step(s, 0.1f);
     const gt3r::render::Mat4 body = race::body_matrix(s, spec);
     const float fov_speed = 1.0f - std::exp(-1.0f);
-    const float expected_chase_fov = 2.0f * std::atan(std::tan(2.0f * std::atan(0.53418f) * 0.5f) * (1.0f + 0.20f * fov_speed));
     for (int view : {race::DriveCamera::kChase, race::DriveCamera::kBumper, race::DriveCamera::kRoof})
         CHECK(std::fabs(camera.pose(s, body, mounts, view, false).fov -
-                        (view == race::DriveCamera::kChase ? expected_chase_fov :
-                         2.0f * std::atan(std::tan(reference.pose(s, body, mounts, view, false).fov * 0.5f) * (1.0f + 0.20f * fov_speed)))) < 1e-5f);
+                        2.0f * std::atan(std::tan(reference.pose(s, body, mounts, view, false).fov * 0.5f) *
+                                         (1.0f + 0.20f * fov_speed))) < 1e-5f);
     CHECK(camera.pose(s, body, mounts, race::DriveCamera::kInCar, false).fov ==
           reference.pose(s, body, mounts, race::DriveCamera::kInCar, false).fov);
     CHECK(camera.pose(s, body, mounts, 2, false).fov == reference.pose(s, body, mounts, 2, false).fov);
