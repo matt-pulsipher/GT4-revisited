@@ -689,6 +689,9 @@ brake state, the per-wheel values and the lamp level into the model; drawing is:
   surface drawn behind it (the shared engine's `gtm1` reflection weights; 400 of the 807 race bodies have reflections
   over such clear texels), its other texels by the cover's own alpha (`disc_car_lamp_covers_reflect_what_lies_behind`).
   GT3's cars draw theirs the same way (its Altezza RS200's tail lamps, its own 787B's headlamps).
+  On the Toyota Sera (`toyt0043`, nearest race model), the glass covers nine of the window frame's cut-out triangles
+  across the lower windshield. The per-triangle estimate finds the cabin behind the middle four. The other five keep
+  the background's full alpha where the frame is cut away (`disc_sera_windshield_reflection`).
   Soft cut-outs are drawn blended under the alpha test GREATER 0x7F with AFAIL RGB_ONLY (0x1C 06 7F, 0x2F 03): texels
   at full alpha write depth, the others only blend their color, so what is drawn later shows through them. The Celica
   ST185 rally car (`toyt0042`) draws the frame over its rear window so, before the window's glass and the roof's stickers
@@ -909,6 +912,13 @@ it is 0, 1 or 2, else -1, and then 0x3B5438 takes the car's slot (+0x14) mod 3. 
 object's byte +0x3D0 (❓ not traced), a replay to its record's. So kind 1 is `driver3` (the orange and red suit and red
 helmet), as the original shows on an open MR-S at Tsukuba; `driver` and `driver2` wear white. `character/driver.mdl`: five models,
 `RHAND_BONE` 0 and `LHAND_BONE` 1 (the gloves), `SKINNING` 2, `CRANIUM2` 3, `CRANIUM` 4, 20 bones.
+
+**Auto Union V16 Type C Streamline '37** (`auni0001`). The seat is empty in races on the online public test
+and Spec II. The driver set in `car/lod/auni0001` names two empty models (`SCAPULA` 0 and `CRANIUM` 1).
+Model 2 has the helmet's 75 triangles but no symbol. The set lacks bones and a skinned torso. On both discs
+the showroom file (`car/menu/auni0001`) contains a complete driver set that matches the US retail race set
+byte for byte. The cockpit positions also match. GT4 Revisited uses the race file's own set.
+
 **Cockpit kind 0 with a set of its own** (`nike0001`, the Nike One; `ford0013`, the Model T, which Single Race refuses):
 0x3B5700 sets RaceCarModel +0x1670 for them (0x38FE30 succeeds), and 0x403260 resets the driver's record and stops there
 (it steps nothing for kind 0). ✔ Yet the original draws no driver: PCSX2, Arcade Single Race at Tsukuba, the Nike One in

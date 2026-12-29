@@ -8,15 +8,14 @@
 //   net::Lobby lobby;
 //   lobby.session().set_disc(...) (net::online_disc); lobby.session().host(...) / join(...);
 //   lobby.begin("Player1"); every frame: lobby.poll();
-//   the menus' natives (menu/game_network.*) notify and peek; lobby.take_race() gives the race once the host loads it.
+//   the app's lobby pages change and read the records (the menus' natives, menu/game_network.*, do nothing);
+//   lobby.take_race() gives the race once the host loads it.
 
 #include "gt4r/net/car_choice.h"
 
-#include "game/car_extra.h"
 #include "net/session.h"
 
 #include <array>
-#include <deque>
 #include <functional>
 #include <map>
 #include <optional>
@@ -36,7 +35,7 @@ const char* type_rule_name(int type);             // "any", "production", "race"
 const char* drive_rule_name(int drive);           // "any", "FF", "FR", "4WD", "MR", "RR"
 const char* aspiration_rule_name(int aspiration); // "any", "naturally aspirated", "turbo", "supercharged"
 
-// What the host lets race, ours (the original's LAN battle has no such rules): 0 and true allow everything.
+// What the host lets race, ours (the original's LAN battle has no such rules): the defaults allow everything.
 struct LobbyLimits {
     u16 max_power = 0;        // PS as the car races (0: no limit)
     bool garage_cars = true;  // Gran Turismo mode's cars with parts the car as sold does not have
@@ -57,6 +56,16 @@ std::string power_problem(int ps, const LobbyLimits& limits, float unit = 1, con
 // `unit`, `unit_name`: the player's unit of power (of PS).
 std::string limits_problem(const CarBuilder& builder, const CarChoice& c, const LobbyLimits& limits, float unit = 1, const std::string& unit_name = "PS");
 
+// The host publishes the complete starting grid, including CPU ids, pole first.
+enum class GridOrder : u8 { Joined, Manual, Random, Results, Reversed };
+constexpr int kGridOrders = 5;
+
+struct GridRule {
+    GridOrder by = GridOrder::Joined;
+    std::vector<u8> order;
+    bool operator==(const GridRule&) const = default;
+};
+
 // A machine's record. Names as the program's natives have them.
 struct Member {
     std::string account, style = "play", target, course, car; // NotifyAccountName, Style, Target, Course, Car
@@ -76,9 +85,12 @@ struct Member {
     RaceRules rules;
     LobbyLimits limits;
     bool cpu_cars = false; // its game knows the host's CPU cars (none of an older one)
+    bool grid_order = false; // its game knows the host's order of the grid (none of an older one)
+    GridRule grid;           // that order (the host's record)
     bool operator==(const Member& o) const;
 };
-// A block of at most 1 KB; nullopt for another version's or a malformed one.
+// A member's block (empty when its car cannot be written; Lobby::publish sends none past the session's 1 KB);
+// nullopt for another version's or a malformed one.
 Bytes encode_member(const Member& m, bool host);
 std::optional<Member> decode_member(ByteSpan data);
 
@@ -171,11 +183,11 @@ public:
     // car, who sent it) and returns "" when it is installed, else why not.
     std::function<void(CarChoice&)> describe_car;
     std::function<bool(const CarChoice&)> wants_package;
-    std::function<std::string(const std::string& hash, Bytes blob, const CarChoice&, const std::string& from)> on_package;
-    // The engine's optional CarExtra offers. Both missing rims share one decision.
-    std::function<gt3r::game::OnlineCarExtra(const CarChoice&)> describe_wheels;
+    std::function<std::string(const std::string& hash, const Bytes& blob, const CarChoice&, const std::string& from)> on_package;
+    // Optional wheel offers in the car record. Both missing rims share one decision.
+    std::function<void(CarChoice&)> describe_wheels;
     std::function<bool(const std::string&)> wants_wheel;
-    std::function<std::string(const gt3r::game::WheelOffer&, Bytes, const std::string& from)> on_wheel;
+    std::function<std::string(const gt3r::game::WheelOffer&, const Bytes&, const std::string& from)> on_wheel;
     // Liveries (race/car_liveries.h, the engine's game/livery_package.h), set by whoever has the disc: `wants_livery` says
     // whether another player's car wears one to fetch (this machine has the car and not the livery, and takes others'
     // liveries); `on_livery` takes a livery's package fetched as on_package does; `local_paint` is a car's paint choice on
@@ -183,7 +195,7 @@ public:
     // offered first (offers()) while `ask_downloads` holds, else fetched at once. A car whose livery is not here shows the
     // livery's paint.
     std::function<bool(const CarChoice&)> wants_livery;
-    std::function<std::string(const std::string& hash, Bytes blob, const CarChoice&, const std::string& from)> on_livery;
+    std::function<std::string(const std::string& hash, const Bytes& blob, const CarChoice&, const std::string& from)> on_livery;
     std::function<u8(const CarChoice&)> local_paint;
     bool ask_liveries = true;
     u8 paint_here(const CarChoice& c) const { return local_paint ? local_paint(c) : c.paint; }
@@ -197,9 +209,9 @@ public:
         std::string hash, from;
         CarChoice car;
         bool livery = false; // the livery the car wears, not the car
-        gt3r::game::OnlineCarExtra extra{};
+        gt3r::game::WheelOffers wheels{};
     };
-    std::vector<Offer> offers();
+    std::vector<Offer> offers(bool request_wheels = false);
     void accept(const std::string& hash);
     void decline(const std::string& hash);
     struct Fetching {
@@ -214,7 +226,7 @@ public:
         bool livery = false, wheel = false;
     };
     std::vector<Fetched> take_fetched() { return std::exchange(fetched_, {}); }
-    bool stand_in(const CarChoice& c) const; // a mod car not here, its donor is
+    bool stand_in(u8 owner, const CarChoice& c) const; // a mod car not here, its donor is
     // Each event of the session the lobby read, after the lobby dealt with it (the app's lobby page shows them).
     std::function<void(const gt3r::net::Event&)> observe;
     // The race the host loaded, once: every machine's car by its record. The race owns the session from here; end_race
@@ -224,7 +236,16 @@ public:
     void end_race();
     bool racing() const { return racing_; }
 
+    // The host records classified finishers, including CPU cars, for the next round.
+    void note_result(std::vector<u8> ids) { last_result_ = std::move(ids); }
+    // The same effective order for the preview and the race, even with older guests.
+    std::vector<u8> grid_for_race() const;
+    // A player whose game is too old for an order of the grid ("" : none): the race then starts as the players joined.
+    std::string too_old_for_grid() const;
+
 private:
+    std::vector<u8> default_grid() const;
+    void update_grid();
     void publish();
     void refresh(); // the others' records out of the session's car info
     void on_event(const gt3r::net::Event& e);
@@ -260,8 +281,9 @@ private:
     LobbyLimits problems_for_;
     u64 version_ = 0, version_seen_ = 0;
     u32 sessions_ = 0;
+    std::vector<u8> last_result_;
     u16 next_round_ = 0; // after a race: the round it leads to (the host's word of it may still be on its way)
-    bool closed_ = false, alone_ = false, racing_ = false, begun_ = false, loading_ = false;
+    bool closed_ = false, alone_ = false, racing_ = false, begun_ = false;
 };
 
 // The lobby the menus, the pages and the race share (its session: gt3r::net::online()).

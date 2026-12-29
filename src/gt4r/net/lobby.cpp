@@ -6,15 +6,28 @@
 
 #include <algorithm>
 #include <cmath>
+#include <random>
 #include <utility>
 
 namespace gt4r::net {
 
 namespace {
 
-constexpr u8 kRecordVersion = 1;
+constexpr u8 kRecordVersion = 2; // protocol 8: the car choice carries wheel offers
 constexpr size_t kMaxRecord = 1024; // (Session::set_car_info's limit)
 const Member kNobody{};
+
+// The session owns the roster. Ignore stale/duplicate ids and put newcomers at the back.
+std::vector<u8> ordered_grid(const std::vector<u8>& session, const std::vector<u8>& order) {
+    std::vector<u8> out;
+    auto add = [&](u8 id) {
+        if (std::find(out.begin(), out.end(), id) == out.end()) out.push_back(id);
+    };
+    for (u8 id : order)
+        if (std::find(session.begin(), session.end(), id) != session.end()) add(id);
+    for (u8 id : session) add(id);
+    return out;
+}
 
 } // namespace
 
@@ -102,7 +115,7 @@ Bytes encode_member(const Member& m, bool host) {
             w.u8_(u8(m.rules.heavy)), w.u16_(u16(m.rules.ghost_ping_ms));
         w.u16_(m.limits.max_power), w.u8_(u8((m.limits.garage_cars ? 1 : 0) | (m.limits.any_car ? 2 : 0)));
     }
-    if (m.choice) write_choice(w, *m.choice);
+    if (m.choice && !write_choice(w, *m.choice)) return {};
     // The host's tire rule after the rest (a reader that knows none stops before it): u8 'T', u16 the kinds allowed.
     if (host && m.limits.tires != kAllTires) w.u8_('T'), w.u16_(m.limits.tires);
     // Then its other rules: u8 'R', u8 no mod cars 1, stock settings 2, u8 type, u8 drivetrain, u8 aspiration.
@@ -114,6 +127,12 @@ Bytes encode_member(const Member& m, bool host) {
     if (m.choice && !m.choice->livery.empty()) w.u8_('L'), w.str(m.choice->livery), w.u32_(m.choice->livery_size);
     // And a colour of a mod's it wears: u8 'K', u8 R, G, B (after the livery, which a reader that knows no colour keeps).
     if (m.choice && m.choice->colour) w.u8_('K'), w.u8_(u8(*m.choice->colour)), w.u8_(u8(*m.choice->colour >> 8)), w.u8_(u8(*m.choice->colour >> 16));
+    // And of a game that knows an order of the grid: u8 'G', u8 GridOrder, u8 count, u8 car ids (a guest's: 0, 0).
+    if (m.grid_order) {
+        const size_t n = host ? std::min<size_t>(m.grid.order.size(), size_t(kMaxLobbyPlayers)) : 0;
+        w.u8_('G'), w.u8_(host ? u8(m.grid.by) : u8(0)), w.u8_(u8(n));
+        for (size_t i = 0; i < n; ++i) w.u8_(m.grid.order[i]);
+    }
     return w.data;
 }
 
@@ -141,9 +160,7 @@ std::optional<Member> decode_member(ByteSpan data) {
     }
     u8 next = 0;
     if (flags & 2) {
-        CarChoice c;
-        if (!read_choice(r, c, &next)) return std::nullopt;
-        m.choice = c;
+        if (!read_choice(r, m.choice.emplace(), &next)) return std::nullopt;
     } else if (r.ok() && r.remaining() > 0) {
         next = r.u8_();
     }
@@ -165,7 +182,7 @@ std::optional<Member> decode_member(ByteSpan data) {
     if (next == 'L') {
         std::string hash = r.str();
         const u32 size = r.u32_();
-        if (hash.size() != 64 || !std::all_of(hash.begin(), hash.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); }))
+        if (!size || size > gt3r::net::kMaxPackage || hash.size() != 64 || hash.find_first_not_of("0123456789abcdef") != std::string::npos)
             return std::nullopt;
         if (m.choice) m.choice->livery = std::move(hash), m.choice->livery_size = size;
         next = r.ok() && r.remaining() > 0 ? r.u8_() : 0;
@@ -173,6 +190,15 @@ std::optional<Member> decode_member(ByteSpan data) {
     if (next == 'K') {
         const u32 red = r.u8_(), green = r.u8_(), blue = r.u8_();
         if (m.choice) m.choice->colour = red | green << 8 | blue << 16;
+        next = r.ok() && r.remaining() > 0 ? r.u8_() : 0;
+    }
+    if (next == 'G') {
+        m.grid_order = true;
+        const u8 by = r.u8_(), n = r.u8_();
+        if (n > kMaxLobbyPlayers) return std::nullopt;
+        for (u8 i = 0; i < n; ++i) m.grid.order.push_back(r.u8_());
+        if (by > 0 && by < kGridOrders && (flags & 1)) m.grid.by = GridOrder(by);
+        else m.grid = {}; // (a later version's)
     }
     if (!r.ok()) return std::nullopt;
     return m;
@@ -181,7 +207,7 @@ std::optional<Member> decode_member(ByteSpan data) {
 Bytes encode_cpu_car(const CarChoice& c) {
     gt3r::net::Writer w;
     w.u8_(kRecordVersion);
-    write_choice(w, c);
+    if (!write_choice(w, c)) return {};
     return w.data;
 }
 
@@ -189,7 +215,8 @@ std::optional<CarChoice> decode_cpu_car(ByteSpan data) {
     gt3r::net::Reader r(data);
     CarChoice c;
     // (a car of the disc as sold: no garage car's parts, no mod's)
-    if (r.u8_() != kRecordVersion || !read_choice(r, c) || c.garage || !c.package.empty() || !c.donor.empty()) return std::nullopt;
+    if (r.u8_() != kRecordVersion || !read_choice(r, c) || c.garage || !c.package.empty() || !c.donor.empty() || !c.wheel.empty() || !c.wheels.empty())
+        return std::nullopt;
     return c;
 }
 
@@ -203,12 +230,13 @@ Lobby& lobby() {
 
 void Lobby::begin(const std::string& account) {
     mine_ = Member{};
-    mine_.account = account, mine_.cpu_cars = true;
+    mine_.account = account, mine_.cpu_cars = mine_.grid_order = true;
     members_.clear(), seen_.clear(), problems_.clear(), packages_.clear(), fetched_.clear(), cpu_.clear();
     next_round_ = 0;
+    last_result_.clear();
     wanted_.reset(), race_.reset();
     error_.clear();
-    closed_ = alone_ = racing_ = loading_ = false;
+    closed_ = alone_ = racing_ = false;
     begun_ = true;
     ++version_, ++sessions_;
     publish();
@@ -218,38 +246,41 @@ void Lobby::end() {
     if (session_.active()) session_.close();
     members_.clear(), seen_.clear(), packages_.clear(), fetched_.clear(), cpu_.clear();
     wanted_.reset(), race_.reset();
-    begun_ = closed_ = alone_ = racing_ = loading_ = false;
+    begun_ = closed_ = alone_ = racing_ = false;
     mine_ = Member{};
 }
 
 void Lobby::publish() {
     if (!active() || !begun_) return;
-    const Bytes b = encode_member(mine_, session_.is_host());
-    if (b.size() > kMaxRecord) return;
+    const bool custom = host() && mine_.grid.by != GridOrder::Joined;
+    if (custom) update_grid();
+    else mine_.grid.order.clear();
+    // Keep the host's choices while a legacy guest is here, but advertise the session's order to everyone.
+    std::optional<Member> fallback;
+    if (custom && !too_old_for_grid().empty()) {
+        fallback = mine_;
+        fallback->grid.order.clear();
+    }
+    const Member& advertised = fallback ? *fallback : mine_;
+    const Bytes b = encode_member(advertised, session_.is_host());
+    if (b.empty() || b.size() > kMaxRecord) return;
     const u8 id = u8(session_.my_id());
     if (const auto it = seen_.find(id); it != seen_.end() && it->second == b) return;
     seen_[id] = b;
-    members_[id] = mine_;
+    members_[id] = advertised;
     session_.set_car_info(b);
-    if (describe_wheels) {
-        const auto extra = mine_.choice ? describe_wheels(*mine_.choice) : gt3r::game::OnlineCarExtra{};
-        const Bytes* old = session_.car_extra(id);
-        if (old || !extra.wheels.empty()) {
-            const Bytes data = gt3r::game::encode_online_car_extra(extra);
-            if (!old || *old != data) session_.set_car_extra(data);
-        }
-    }
     ++version_;
 }
 
 void Lobby::change(const std::function<void(Member&)>& f) {
     f(mine_);
+    if (host() && wanted_ && !mine_.course.empty() && mine_.course != *wanted_) wanted_.reset();
     if (mine_.choice && describe_car) describe_car(*mine_.choice);
+    if (mine_.choice && describe_wheels) describe_wheels(*mine_.choice);
     publish();
 }
 
-// The mod cars of others this disc lacks: their packages asked of their owners, once each; none while the host lets no mod car race.
-// Their liveries this machine lacks likewise.
+// Offer each missing package once. The host's mod car rule covers the wheels too.
 void Lobby::fetch_packages() {
     const bool cars = wants_package && on_package && (!ask_downloads || host_member().limits.mods);
     const bool liveries = wants_livery && on_livery;
@@ -257,12 +288,12 @@ void Lobby::fetch_packages() {
         if (int(id) == session_.my_id() || !m.choice) continue;
         const gt3r::net::Player* p = session_.player(id);
         const std::string from = m.account.empty() && p ? p->name : m.account;
-        if (cars && !m.choice->package.empty() && !packages_.count(m.choice->package) && wants_package(*m.choice)) {
+        if (cars && m.choice->package_size <= session_.package_limit(id) && !m.choice->package.empty() && !packages_.count(m.choice->package) && wants_package(*m.choice)) {
             Package& k = packages_[m.choice->package];
             k.car = *m.choice, k.player = id, k.from = from;
             if (!ask_downloads) request(m.choice->package);
         }
-        if (liveries && !m.choice->livery.empty() && !packages_.count(m.choice->livery) && wants_livery(*m.choice)) {
+        if (liveries && m.choice->livery_size <= session_.package_limit(id) && !m.choice->livery.empty() && !packages_.count(m.choice->livery) && wants_livery(*m.choice)) {
             Package& k = packages_[m.choice->livery];
             k.car = *m.choice, k.player = id, k.from = from, k.livery = true;
             if (!ask_downloads || !ask_liveries) request(m.choice->livery);
@@ -273,31 +304,30 @@ void Lobby::fetch_packages() {
 void Lobby::request(const std::string& hash) {
     Package& k = packages_[hash];
     k.state = Package::State::Fetching;
-    session_.request_package(hash, k.player);
+    const u32 size = !k.wheel.hash.empty() ? k.wheel.size : k.livery ? k.car.livery_size : k.car.package_size;
+    session_.request_package(hash, k.player, size);
     problems_.clear(), ++version_;
 }
 
-std::vector<Lobby::Offer> Lobby::offers() {
+std::vector<Lobby::Offer> Lobby::offers(bool request_wheels) {
     std::vector<Offer> out;
     for (auto& [hash, k] : packages_)
         if (ask_downloads && k.state == Package::State::Offered) k.state = Package::State::Waiting, out.push_back({hash, k.from, k.car, k.livery});
-    // Only the interactive lobby asks for wheels. Never fetch cosmetics silently on LAN.
-    if (ask_downloads && host_member().limits.mods && wants_wheel && on_wheel) {
+    // Only the interactive lobby or a script with explicit consent asks for wheels.
+    if ((ask_downloads || request_wheels) && host_member().limits.mods && wants_wheel && on_wheel) {
         for (const auto& [id, m] : members_) {
             if (int(id) == session_.my_id() || !m.choice) continue;
-            const Bytes* raw = session_.car_extra(id);
-            if (!raw) continue;
-            auto extra = gt3r::game::decode_online_car_extra(*raw);
-            if (!extra) continue;
-            std::erase_if(extra->wheels, [&](const auto& w) { return packages_.count(w.hash) || !wants_wheel(w.label); });
-            if (extra->wheels.empty()) continue;
+            auto wheels = m.choice->wheels;
+            const u32 limit = session_.package_limit(id);
+            std::erase_if(wheels, [&](const auto& w) { return w.size > limit || packages_.count(w.hash) || !wants_wheel(w.label); });
+            if (wheels.empty()) continue;
             const auto* p = session_.player(id);
             const std::string from = m.account.empty() && p ? p->name : m.account;
-            for (const auto& w : extra->wheels) {
+            for (const auto& w : wheels) {
                 Package& k = packages_[w.hash];
                 k.player = id, k.from = from, k.wheel = w, k.state = Package::State::Waiting;
             }
-            out.push_back({{}, from, *m.choice, false, std::move(*extra)});
+            out.push_back({{}, from, *m.choice, false, std::move(wheels)});
         }
     }
     return out;
@@ -327,14 +357,14 @@ void Lobby::package_done(const std::string& hash, const std::string& failed) {
     if (it == packages_.end() || it->second.state != Package::State::Fetching) return;
     std::string why = failed;
     if (why.empty()) {
-        std::optional<Bytes> blob = session_.take_package(hash);
+        const auto blob = session_.take_package(hash);
         if (!blob) return;
         const Package& k = it->second;
         if (!k.wheel.hash.empty()) {
-            why = on_wheel ? on_wheel(k.wheel, std::move(*blob), k.from) : "wheel downloads unavailable";
+            why = on_wheel ? on_wheel(k.wheel, *blob, k.from) : "wheel downloads unavailable";
         } else {
             const auto& take = k.livery ? on_livery : on_package;
-            if (take) why = take(hash, std::move(*blob), k.car, k.from);
+            if (take) why = take(hash, *blob, k.car, k.from);
         }
     }
     Package& k = packages_[hash];
@@ -344,7 +374,9 @@ void Lobby::package_done(const std::string& hash, const std::string& failed) {
     ++version_;
 }
 
-bool Lobby::stand_in(const CarChoice& c) const { return ask_downloads && !c.donor.empty() && wants_package && wants_package(c); }
+bool Lobby::stand_in(u8 owner, const CarChoice& c) const {
+    return (ask_downloads || c.package_size > session_.package_limit(owner)) && !c.donor.empty() && wants_package && wants_package(c);
+}
 
 void Lobby::set_cpu(std::vector<CpuCar> cars, int place) {
     if (!host()) return;
@@ -359,8 +391,12 @@ void Lobby::set_cpu(std::vector<CpuCar> cars, int place) {
     }
     s.cpu_place = u8(std::clamp(place, 0, int(cars.size())));
     const bool same = s.cpu == session_.settings().cpu && s.cpu_place == session_.settings().cpu_place;
+    for (size_t k = 0; k < cpu_.size(); ++k)
+        if (k >= cars.size() || cars[k].choice.label != cpu_[k].choice.label)
+            std::erase(last_result_, u8(gt3r::net::kCpuId + k));
     cpu_ = std::move(cars);
     if (!same) session_.set_settings(s);
+    if (mine_.grid.by != GridOrder::Joined) publish();
     ++version_;
 }
 
@@ -409,8 +445,8 @@ void Lobby::poll() {
         if (!closed_) closed_ = true;
         return;
     }
-    publish(); // (a guest's record goes out once the host accepted it)
     refresh();
+    publish(); // include arrivals and departures in the host's preview before Load
     read_cpu();
     // A guest enters the barrier as it joins, before the host's record (its round) has come: joining a session past its
     // first race, it takes the host's round once that record is here, or the host would wait for it forever.
@@ -425,12 +461,14 @@ void Lobby::poll() {
     }
     if (count() >= 2) alone_ = false;
     else if (mine_.sequence >= 3 && session_.in_lobby() && mine_.sync >= 1) alone_ = true;
-    if (wanted_ && !loading_ && session_.in_lobby() && waiting_for().empty()) {
+    // The session owns a queued start. Changing course or admitting a new guest can
+    // cancel it, leaving the host free to request a fresh start on the new course.
+    if (wanted_ && !session_.relay_wait().waiting && session_.in_lobby() && waiting_for().empty()) {
         gt3r::net::Settings s = session_.settings();
         s.course = *wanted_, s.laps = mine_.rules.laps, s.tire_wear = mine_.rules.tire_wear, s.ghost_ping_ms = u16(mine_.rules.ghost_ping_ms);
         session_.set_settings(s);
         session_.load();
-        loading_ = true;
+        wanted_.reset();
     }
 }
 
@@ -459,6 +497,8 @@ void Lobby::on_event(const gt3r::net::Event& e) {
         closed_ = true;
         break;
     case K::Roster: {
+        // Player ids can be reused. A later arrival must not inherit a departed driver's result.
+        std::erase_if(last_result_, [&](u8 id) { return !gt3r::net::is_cpu_id(id) && !session_.player(id); });
         // Players gone: their records too.
         for (auto it = members_.begin(); it != members_.end();) {
             if (session_.player(it->first)) ++it;
@@ -469,7 +509,6 @@ void Lobby::on_event(const gt3r::net::Event& e) {
     }
     case K::Queue: // the relay has no free links: still in the lobby
         error_ = refusal_text(e.text, session_.update_required().has_value());
-        loading_ = false;
         break;
     case K::Load: {
         refresh();
@@ -480,7 +519,8 @@ void Lobby::on_event(const gt3r::net::Event& e) {
         race.host = session_.is_host();
         read_cpu();
         if (e.laps > 0) race.rules.laps = e.laps;
-        for (u8 id : e.grid) {
+        const GridRule& grid = host_member().grid;
+        for (u8 id : ordered_grid(e.grid, grid.order)) {
             if (gt3r::net::is_cpu_id(id)) {
                 const size_t k = size_t(id - gt3r::net::kCpuId);
                 if (k >= cpu_.size() || !cpu_[k].known) {
@@ -503,7 +543,7 @@ void Lobby::on_event(const gt3r::net::Event& e) {
             }
             CarChoice c = *it->second.choice;
             RaceCar car;
-            if (int(id) != session_.my_id() && stand_in(c)) { // (its donor as sold, on its own tires)
+            if (int(id) != session_.my_id() && stand_in(id, c)) { // (its donor as sold, on its own tires)
                 car.stand_in = true;
                 c.label = c.donor, c.garage = c.lobby_setup = false, c.tire = -1, c.package.clear(), c.livery.clear(), c.colour.reset();
             }
@@ -526,7 +566,6 @@ void Lobby::on_event(const gt3r::net::Event& e) {
         package_done(e.text, e.course.empty() ? "download failed" : "download failed (" + e.course + ")");
         break;
     case K::Lobby: // (the host went back before our race began)
-        loading_ = false;
         race_.reset();
         break;
     default: break;
@@ -596,7 +635,6 @@ bool Lobby::menus_ended() const {
 
 void Lobby::enter_sync() {
     wanted_.reset();
-    loading_ = false;
     const u16 entered = std::max(round(), next_round_);
     change([entered](Member& m) {
         m.sync = entered;
@@ -623,11 +661,11 @@ std::string Lobby::car_problem(int index) {
     const LobbyLimits rules = limits();
     if (!(problems_for_ == rules)) problems_.clear(), problems_for_ = rules;
     if (!rules.mods && !m.choice->package.empty()) return "mod cars are not allowed"; // (and its files are not fetched)
-    if (index != my_index() && stand_in(*m.choice)) return {}; // (its owner's machine holds it to the rules)
+    if (index != my_index() && stand_in(id_of(index), *m.choice)) return {}; // (its owner's machine holds it to the rules)
     if (const auto p = packages_.find(m.choice->package); !m.choice->package.empty() && p != packages_.end()) {
         if (!p->second.why.empty()) return p->second.why;
         if (const gt3r::net::Session::Download* d = session_.download(p->first); d && !d->done) {
-            if (!d->total) return "waiting for the car mod";
+            if (!d->received) return "waiting for the car mod";
             return "downloading the car mod (" + std::to_string(100ull * d->received / d->total) + "%)";
         }
     }
@@ -642,6 +680,8 @@ std::string Lobby::car_problem(int index) {
 std::string Lobby::waiting_for() {
     if (!active()) return "the connection";
     if (count() < 2) return "another player";
+    if (const auto why = session_.course_problem(); !why.empty()) return why;
+    if (wanted_ && session_.settings().course_mod && *wanted_ != session_.course()) return "the selected course";
     for (int i = 0; i < count(); ++i) {
         const Member& m = member(i);
         if (m.sequence < 8 || !m.choice || m.sync != round()) return name(i);
@@ -653,6 +693,43 @@ std::string Lobby::waiting_for() {
     return {};
 }
 
+std::string Lobby::too_old_for_grid() const {
+    for (int i = 0; i < count(); ++i)
+        if (i != my_index() && heard(i) && !member(i).grid_order) return name(i);
+    return {};
+}
+
+std::vector<u8> Lobby::default_grid() const {
+    // Mirror Session::load: the CPU page decides where the group of human drivers starts.
+    std::vector<u8> ids;
+    for (int i = 0; i < cpu_place(); ++i) ids.push_back(u8(gt3r::net::kCpuId + i));
+    for (int i = 0; i < count(); ++i) ids.push_back(id_of(i));
+    for (size_t i = size_t(cpu_place()); i < cpu_.size(); ++i) ids.push_back(u8(gt3r::net::kCpuId + i));
+    return ids;
+}
+
+void Lobby::update_grid() {
+    const auto ids = default_grid();
+    auto& grid = mine_.grid;
+    if (grid.by == GridOrder::Results || grid.by == GridOrder::Reversed) {
+        auto order = last_result_;
+        if (grid.by == GridOrder::Reversed) std::reverse(order.begin(), order.end());
+        grid.order = ordered_grid(ids, order);
+    } else if (grid.by == GridOrder::Random) {
+        // Draw once per round or roster change. Readiness and preview updates must never reshuffle.
+        if (!std::is_permutation(ids.begin(), ids.end(), grid.order.begin(), grid.order.end())) {
+            grid.order = ids;
+            std::shuffle(grid.order.begin(), grid.order.end(), std::mt19937{std::random_device{}()});
+        }
+    } else {
+        grid.order = ordered_grid(ids, grid.order);
+    }
+}
+
+std::vector<u8> Lobby::grid_for_race() const {
+    return ordered_grid(default_grid(), host_member().grid.order);
+}
+
 std::optional<OnlineRace> Lobby::take_race() {
     if (!race_) return std::nullopt;
     racing_ = true;
@@ -661,7 +738,7 @@ std::optional<OnlineRace> Lobby::take_race() {
 }
 
 void Lobby::end_race() {
-    racing_ = false, loading_ = false;
+    racing_ = false;
     wanted_.reset(), race_.reset();
     if (!session_.active()) {
         closed_ = true;
@@ -676,6 +753,7 @@ void Lobby::end_race() {
         if (!session_.in_lobby()) session_.lobby();
         change([](Member& m) {
             if (++m.round == 0) m.round = 1;
+            if (m.grid.by == GridOrder::Random) m.grid.order.clear();
         });
     }
 }
