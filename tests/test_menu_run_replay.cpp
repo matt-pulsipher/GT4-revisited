@@ -317,7 +317,8 @@ TEST(best_lap_folder_fields_and_overwrite) {
 }
 
 // Load Best Lap Replay (the race's menus' LOAD_GHOST: labomode in MODE_LOAD_BESTLAP_REPLAY): the list holds the best lap replays (a
-// card's folders <product>B..., save/best_lap_card.h) of the race's course and car alone, not full replays nor another course's.
+// card's folders <product>B..., save/best_lap_card.h) of the race's course, not full replays nor another course's. The car is of no
+// account to it: a best lap replayed with another car is a ghost to race against on the same course (issue #1005).
 TEST(disc_menu_load_best_lap_list) {
     Disc* disc = gt4_disc();
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
@@ -344,8 +345,32 @@ TEST(disc_menu_load_best_lap_list) {
     g.next_menu_arg = "MODE_LOAD_BESTLAP_REPLAY";
     f.rt->start_project("labomode");
     f.rt->settle();
-    std::printf("  the load page: %s, first row %s\n", pages(f).c_str(), f.text_of("title").c_str());
-    CHECK(f.page() == "LoadReplayRoot" && f.text_of("title") == "mine");
+    // The rows of the list: their titles.
+    const auto rows = [&f] {
+        std::vector<std::string> out;
+        const std::function<std::string(const menu::LiveWidget&)> title_of = [&](const menu::LiveWidget& w) -> std::string {
+            if (w.name == "title" && w.is("TextFace")) return w.data.text("text");
+            for (const auto& c : w.children)
+                if (std::string t = title_of(*c); !t.empty()) return t;
+            return {};
+        };
+        const std::function<void(const menu::LiveWidget&)> look = [&](const menu::LiveWidget& w) {
+            if (!w.list_items.empty()) // (a list's rows as drawn)
+                for (const auto& row : w.children) out.push_back(title_of(*row));
+            for (const auto& c : w.children) look(*c);
+        };
+        if (f.rt->current_page()) look(*f.rt->current_page());
+        return out;
+    };
+    const std::vector<std::string> listed = rows();
+    std::printf("  the load page: %s\n", pages(f).c_str());
+    for (const std::string& t : listed) std::printf("    %s\n", t.c_str());
+    CHECK(f.page() == "LoadReplayRoot");
+    // The course's own, of any car: not the full replay, not another course's.
+    CHECK(listed.size() == 2);
+    CHECK(std::find(listed.begin(), listed.end(), "mine") != listed.end());
+    CHECK(std::find(listed.begin(), listed.end(), "other car") != listed.end());
+    CHECK(std::find(listed.begin(), listed.end(), "other course") == listed.end());
     // The stripe over the row's picture: a best lap's, a license test's its own.
     const auto stripe = [&f] {
         std::string out;
@@ -369,6 +394,40 @@ TEST(disc_menu_load_best_lap_list) {
     f.rt->settle();
     std::printf("  a license test's: %s, stripe %s\n", f.text_of("title").c_str(), stripe().c_str());
     CHECK(f.text_of("title") == "a test's" && stripe() == "bg_license ");
+    std::filesystem::remove_all(dir);
+}
+
+// The same list without a disc (the car is of no account to it, and the course is): the best lap replays of the race's course, of
+// any car, and not the full replays of the data folder's replays/ nor another course's (issue #1005).
+TEST(best_lap_replay_list_by_course_alone) {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "gt4r-best-lap-list";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir / "replays");
+    std::filesystem::create_directories(dir / "memorycard");
+    const std::string product = "BASCUS-97328"; // (the retail card's product, not the online public test's)
+    auto best = [&](const std::string& title, const std::string& course, u64 car) {
+        save::ReplayParticulars p;
+        p.title = title, p.course_label = course, p.car = car, p.course = 0x300, p.time_ms = 83'457, p.mode = 2;
+        const Bytes data(0x2000, 0x5A); // (the list reads the particulars; the data file is not opened)
+        CHECK(save::write_best_lap((dir / "memorycard").string(), product, {}, data, p, 0, {}, title, "") == save::Result::Ok);
+    };
+    best("mine", "tsukuba", 0x100);
+    best("other car", "tsukuba", 0x200);
+    best("other course", "fuji_90s", 0x100);
+    write_replay(dir / "replays" / "tsukuba-20261124-101500.gt4rrep", "tsukuba", "ka_01");
+    // The menus without a disc: the list of a card manager (the replays of the data folder's memorycard).
+    menu::RuntimeConfig config;
+    config.data_dir = dir.string(), config.product = product;
+    menu::Runtime rt([](const std::string&) -> std::optional<Bytes> { return std::nullopt; }, config);
+    menu::GameNatives n(rt);
+    rt.game().race.course = "tsukuba", rt.game().race.car = "ka_01";
+    const std::vector<std::string> listed = menu::replays_for(n, "MODE_LOAD_BESTLAP_REPLAY");
+    std::printf("  %zu listed\n", listed.size());
+    for (const std::string& path : listed) std::printf("    %s\n", path.c_str());
+    CHECK(listed.size() == 2);
+    for (const std::string& path : listed) CHECK(path.find("memorycard") != std::string::npos);
+    // The save page lists them all, of any course: the one to write over.
+    CHECK(menu::replays_for(n, "MODE_SAVE_BESTLAP_REPLAY").size() == 3);
     std::filesystem::remove_all(dir);
 }
 

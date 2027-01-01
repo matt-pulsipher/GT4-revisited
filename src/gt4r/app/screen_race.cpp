@@ -9070,11 +9070,11 @@ private:
             menus_->start_project("labomode");
         } else if (command == "COMMAND_LOAD_GHOST") {
             // Load Best Lap Replay: the program's project labomode on its load page (0x11CF08, 0x10FEE8: next_menu_arg
-            // MODE_LOAD_BESTLAP_REPLAY: the best lap replays of this course and car), then the menus again; the replay chosen is the
+            // MODE_LOAD_BESTLAP_REPLAY: the best lap replays of this course, of any car), then the menus again; the replay chosen is the
             // ghost (load_ghost: update_quick on the way back).
             option_ = true, loading_ghost_ = !prologue_hud_;
             menus_->game().replay_file.clear();
-            menus_->game().ghost_course = setup_.course, menus_->game().ghost_car = race_->world().setup().entries[0].label;
+            menus_->game().ghost_course = setup_.course;
             menus_->game().next_menu_arg = "MODE_LOAD_BESTLAP_REPLAY";
             menus_->start_project(prologue_hud_ ? "memcard" : "labomode");
         } else if (command == "COMMAND_LOGGER" && !prologue_hud_) {
@@ -9159,7 +9159,7 @@ private:
         if (g.logger && g.logger->load_track >= 0) {
             logger_load_ = g.logger->load_track;
             g.replay_file.clear();
-            g.ghost_course = setup_.course, g.ghost_car = race_->world().setup().entries[0].label; // (the race's course and car's files)
+            g.ghost_course = setup_.course; // (the race's course's files)
             g.next_menu_arg = "MODE_LOAD_BESTLAP_REPLAY";
             menus_->start_project("labomode");
             return;

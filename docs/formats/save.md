@@ -266,8 +266,9 @@ named like the folder, `thumbnail` (the particulars below), `icon0.ico` (the dis
 bytes: the moment the lap starts from, the lap's time at +0x10, the car's record at +0x54, then its stream), scrambled as a replay. Loading
 one (RaceBase::vf63 0x3894C0, RaceSolitaire::vf64 0x3EAE40) makes it the race's ghost. ✔ A B-1 bronze run saved (12 KB of data, 28 KB with
 its other files, the original's card shows 23 KB) and loaded again: its ghost stops on the run's place to the millimetre. MODE_SAVE_BESTLAP_REPLAY
-lists the best lap folders; MODE_LOAD_BESTLAP_REPLAY those of the race's course and car (the sequence gives the manager the car's and
-course's codes, 0x11CF30). The original's default title `"B" License1` is the page's own (✔ ours
+lists the best lap folders; MODE_LOAD_BESTLAP_REPLAY those of the race's course, of any car (the course's code is what the
+sequence gives the manager, 0x11CF30; the car's is of no account: a best lap replayed with another car is a ghost to race
+against on the same course, its own car running it). The original's default title `"B" License1` is the page's own (✔ ours
 the same). A version-5 B-1 best run on Spec II has a full control stream including the countdown and no recorder
 header. The app writes that form for complete Online license runs and can also read its earlier version-4 files.
 A best lap made on a physical console still needs testing.
