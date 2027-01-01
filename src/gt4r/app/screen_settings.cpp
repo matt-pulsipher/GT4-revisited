@@ -862,6 +862,7 @@ private:
         // (screen_race.cpp: on, the Replay Theater's and the photo drive's Select opens Gran Turismo 4's own photo pause, as the
         // original; off, it holds the replay still as every other replay's does, with our photo mode and the video export.)
         config_row(app, "Replay pause", "replays", "gt4_photo_pause", {{"on", "Original photo mode"}, {"off", "Photo mode and video export"}}, "on");
+        config_row(app, "Auto ghost", "replays", "auto_ghost", {{"off", "Off"}, {"latest", "Latest"}, {"best", "Best"}}, "off");
         const std::vector<std::pair<std::string, std::string>> drawn{{"off", "Off"}, {"on", "On"}};
         const bool full_lighting = app.effect_settings().use_full_lighting() &&
                                    app.gpu() && app.gpu()->cinema_supported() &&

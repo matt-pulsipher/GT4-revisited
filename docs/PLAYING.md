@@ -308,8 +308,9 @@ shows which renderer the app chose.
 - *Controls* covers both players, controller input while another window is active and Xbox controller
   support on Windows.
 - *Views & replays* controls the available views, camera shake and custom cameras. You can select a
-  replay pause mode and adjust heat haze, vignette, motion blur and depth of field. These changes apply
-  at race start and when you resume a paused race.
+  replay pause mode, turn on *Auto ghost* (*Off*, *Latest* or *Best*) to automatically save and reload
+  one ghost per license test or course and car under `replays/ghosts/`, and adjust heat haze, vignette,
+  motion blur and depth of field. These changes apply at race start and when you resume a paused race.
 - *Disc & saves* shows the current disc and its release status. *Known release* means the disc ID, version,
   game program and archive indexes match a release the app recognizes. *Modified release* means the program
   or an index differs for a recognized ID and version. *Unknown release* means the app has no match.
