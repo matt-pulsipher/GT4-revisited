@@ -5,6 +5,7 @@
 #include "gt4r/app/app.h"
 #include "gt4r/app/page.h"
 #include "gt4r/app/screen_saves.h"
+#include "gt4r/base/ui_lang.h"
 
 #include "base/file.h"
 #include "base/log.h"
@@ -90,12 +91,12 @@ public:
         }
         page_header(app, ui, heading, hint, !detail && !picking_ && hooks_.start ? "Back to game" : "Back");
         auto area = gt3r::menu_body(ui);
-        if (window_.waiting()) area = gt3r::menu_message(ui, area, "Choose a file in the system picker.");
-        else if (!note_.empty()) area = gt3r::menu_message(ui, area, note_, bad_);
+        if (window_.waiting()) area = gt3r::menu_message(ui, area, ui_lang::tr("Choose a file in the system picker."));
+        else if (!note_.empty()) area = gt3r::menu_message(ui, area, ui_lang::tr(note_), bad_);
         else if (games_.empty() && !detail && !picking_)
-            area = gt3r::menu_message(ui, area, prologue_ ? "Start a School lesson to create your first save." : "Start GT Mode to create your first save.");
+            area = gt3r::menu_message(ui, area, ui_lang::tr(prologue_ ? "Start a School lesson to create your first save." : "Start GT Mode to create your first save."));
         rows_.render(ui, area);
-        ui.footer(rows_.hint() + (detail ? "   {Triangle} Back to list" : "   {Triangle} Back"));
+        ui.footer(ui_lang::tr_hint(rows_.hint() + (detail ? "   {Triangle} Back to list" : "   {Triangle} Back")));
         if (question_.open()) question_.render(ui);
     }
 

@@ -2,6 +2,7 @@
 // pages, the asset browser.
 
 #include "gt4r/app/app.h"
+#include "gt4r/base/ui_lang.h"
 #include "gt4r/app/campaign_session.h"
 #include "gt4r/app/screen_campaign_creator.h"
 #include "gt4r/app/suspend_resume.h"
@@ -83,8 +84,9 @@ public:
 
     void update(App& app, double dt) override {
         const std::string stamp = !developer_ && app.disc() ? suspend_saves_of(app).stamp() : std::string();
-        if (home_.items.empty() || disc_ != app.disc() || stamp != suspend_stamp_) {
+        if (home_.items.empty() || disc_ != app.disc() || stamp != suspend_stamp_ || lang_ != ui_lang::current()) {
             suspend_stamp_ = stamp;
+            lang_ = ui_lang::current();
             build(app);
         }
         home_.badge = developer_ ? "" : updates().badge_text();
@@ -138,9 +140,9 @@ public:
         const DiscInfo& d = app.disc()->info();
         home_.notice = error_.empty() ? app.last_error() : error_;
         if (!d.problem.empty()) home_.notice = d.problem + "  " + home_.notice;
-        else if (!d.verified) home_.notice += d.modified ? "  Modified release" : "  Unknown release. Compatibility may vary.";
+        else if (!d.verified) home_.notice += d.modified ? "  " + ui_lang::tr_str("Modified release") : "  " + ui_lang::tr_str("Unknown release. Compatibility may vary.");
         for (auto& item : home_.items)
-            if (item.key == 8) item.note = ui.touch() ? "Touch screen" : app.input().device_name(0);
+            if (item.key == 8) item.note = ui.touch() ? ui_lang::tr_str("Touch screen") : ui_lang::tr_str(app.input().device_name(0));
         home_.render(ui);
     }
 
@@ -154,7 +156,7 @@ private:
         home_.release = gt3r::short_serial(d.serial) + "  v" + d.version;
         home_.version = "v" GT4R_VERSION;
         auto add = [this](int key, const char* name, MenuIcon icon, int col = 0, std::string note = {}) {
-            home_.items.push_back({key, name, std::move(note), icon, col});
+            home_.items.push_back({key, ui_lang::tr_str(name), std::move(note), icon, col});
         };
         if (!developer_) {
 #if !defined(SDL_PLATFORM_IOS)
@@ -196,10 +198,10 @@ private:
             const auto active = std::count_if(mods.begin(), mods.end(), [](const auto& mod) { return mod.active(); });
             add(20, "Settings", MenuIcon::Settings, 1);
             add(8, "Controls", MenuIcon::Controls, 1);
-            add(21, "Mods", MenuIcon::Mods, 1, std::to_string(active) + " active");
+            add(21, "Mods", MenuIcon::Mods, 1, ui_lang::tr_count(size_t(active), "active", "active"));
             add(9, "Saved games", MenuIcon::Save, 1, player);
             add(22, "Save editor", MenuIcon::Edit, 1);
-            add(34, "RetroAchievements", MenuIcon::Trophy, 1, "Casual Mode");
+            add(34, "RetroAchievements", MenuIcon::Trophy, 1, ui_lang::tr_str("Casual Mode"));
             add(23, "Developer tools", MenuIcon::Tools, 1);
             return;
         }
@@ -214,20 +216,21 @@ private:
         }
         if (cars) add(0, "Cars", MenuIcon::Car, 0, std::to_string(cars));
         const size_t menus = menu::list_projects([&app](const std::string& f) { return app.vfs()->list_dir(f); }).size();
-        if (menus) add(5, "Menu pages", MenuIcon::Files, 0, std::to_string(menus) + " projects");
+        if (menus) add(5, "Menu pages", MenuIcon::Files, 0, ui_lang::tr_count(menus, "project", "projects"));
         if (cars) {
             const size_t own = settings::load_wheel_choice(app.save_dir()).size();
-            add(29, "Wheel textures", MenuIcon::Settings, 1, own ? std::to_string(own) + " kept" : "");
+            add(29, "Wheel textures", MenuIcon::Settings, 1, own ? ui_lang::tr_count(own, "kept", "kept") : "");
         }
         if (courses) add(1, "Courses", MenuIcon::Flag, 0, std::to_string(courses));
         if (cars && courses && app.gpu()) add(6, "Test race", MenuIcon::Timer, 1);
-        add(2, "Asset browser", MenuIcon::Files, 1, std::to_string(disc_->files().size()) + " files");
-        add(31, "Show resolution with FPS", MenuIcon::Settings, 1, app.video().fps_resolution ? "On" : "Off");
+        add(2, "Asset browser", MenuIcon::Files, 1, ui_lang::tr_count(disc_->files().size(), "file", "files"));
+        add(31, "Show resolution with FPS", MenuIcon::Settings, 1, ui_lang::tr_str(app.video().fps_resolution ? "On" : "Off"));
     }
     bool developer_ = false;
     Launcher home_;
     const Disc* disc_ = nullptr;
     std::string suspend_stamp_;
+    ui_lang::Lang lang_ = ui_lang::Lang::En;
     std::string error_;
 };
 

@@ -1,6 +1,7 @@
 #include "gt4r/app/page.h"
 
 #include "gt4r/app/app.h"
+#include "gt4r/base/ui_lang.h"
 
 #include "platform/file_window.h"
 #include "platform/ios_files.h"
@@ -17,22 +18,25 @@ using gt3r::UiRect;
 using Pointer = gt3r::PointerInput::Action;
 
 void page_header(App& app, gt3r::Ui& ui, std::string_view title, std::string_view hint, std::string_view back) {
+    const std::string_view t = ui_lang::tr(title);
+    const std::string_view h = ui_lang::tr(hint);
+    const std::string_view bk = ui_lang::tr(back);
     if (ui.landscape()) {
         UiRect button;
-        gt3r::menu_header(ui, title, hint, &button, back);
+        gt3r::menu_header(ui, t, h, &button, bk);
         app.set_back_button(button);
         return;
     }
     const UiRect& S = ui.safe();
     ui.fill(0, 0, ui.width(), 20, gt3r::colors::kPanel);
-    const UiRect b{S.x + 4, 2, std::max(app.touch_ui() ? 72.0f : 64.0f, ui.tab_width(back)), 16};
+    const UiRect b{S.x + 4, 2, std::max(app.touch_ui() ? 72.0f : 64.0f, ui.tab_width(bk)), 16};
     float mx = 0, my = 0;
-    ui.button(b, back, app.mouse_at(mx, my) && b.contains(mx, my), false);
+    ui.button(b, bk, app.mouse_at(mx, my) && b.contains(mx, my), false);
     app.set_back_button(b);
     const float tx = b.right() + 10;
-    ui.text(tx, 6, title, gt3r::colors::kAccent);
-    const float room = S.right() - 8 - (tx + gt3r::Ui::text_width(title) + 16);
-    if (room > 16) ui.text_right(S.right() - 8, 6, gt3r::Ui::elide(hint, room), gt3r::colors::kDim);
+    ui.text(tx, 6, t, gt3r::colors::kAccent);
+    const float room = S.right() - 8 - (tx + gt3r::Ui::text_width(t) + 16);
+    if (room > 16) ui.text_right(S.right() - 8, 6, gt3r::Ui::elide(h, room), gt3r::colors::kDim);
 }
 
 int ListScroll::keep(int selected, int count, int shown) {
@@ -181,14 +185,17 @@ void PageRows::choose(PageRow& r, bool more) {
     choosing_label_ = r.label;
     more_ = more;
     if (more) {
-        std::vector<std::string> options{r.other_hint.empty() ? "More" : r.other_hint};
+        std::vector<std::string> options{ui_lang::tr_str(r.other_hint.empty() ? "More" : r.other_hint)};
         if (r.keys && r.clear) {
-            options.emplace_back("Clear controller");
-            options.emplace_back("Clear keyboard");
-        } else if (r.clear) options.emplace_back("Clear binding");
-        choices_.open(r.label, std::move(options));
+            options.emplace_back(ui_lang::tr_str("Clear controller"));
+            options.emplace_back(ui_lang::tr_str("Clear keyboard"));
+        } else if (r.clear) options.emplace_back(ui_lang::tr_str("Clear binding"));
+        choices_.open(ui_lang::tr_str(r.label), std::move(options));
     } else {
-        choices_.open(r.label, r.options, int(r.current));
+        std::vector<std::string> translated;
+        translated.reserve(r.options.size());
+        for (const std::string& o : r.options) translated.push_back(ui_lang::tr_value(o));
+        choices_.open(ui_lang::tr_str(r.label), std::move(translated), int(r.current));
     }
     list_.stop();
 }
@@ -293,12 +300,13 @@ void PageRows::render(Ui& ui, const UiRect& area, bool focused, int pinned, UiRe
     pinned_ = pinned >= 0 && pinned < count && button.w > 0 ? pinned : -1;
     if (pinned_ >= 0) {
         const auto& row = rows[size_t(pinned_)];
+        const std::string_view row_label = ui_lang::tr(row.label);
         if (row.selectable()) {
-            const auto label = pad && !shortcut.empty() ? std::string(shortcut) + "  " + row.label : row.label;
+            const auto label = pad && !shortcut.empty() ? std::string(shortcut) + "  " + std::string(row_label) : std::string(row_label);
             gt3r::menu_button(ui, button, label, fields_.pressed() == pinned_, true);
             if (selected == pinned_ && focused) ui.frame(button.x, button.y + 2, button.w, button.h - 4, ui.palette().edge);
             fields_.places.push_back({button, {}, {}, {}, {}, {}, pinned_});
-        } else ui.label(button, row.label, 16, ui.palette().muted, .5f);
+        } else ui.label(button, row_label, 16, ui.palette().muted, .5f);
     }
     tops_.resize(rows.size() + 1);
     tops_[0] = 0;
@@ -340,9 +348,9 @@ void PageRows::render(Ui& ui, const UiRect& area, bool focused, int pinned, UiRe
             else if (active) ui.selection(box, i == fields_.pressed());
             else background.draw(ui, box, false, false, i);
             const auto ink = heading ? p.key : active ? p.ink : p.text;
-            ui.label({box.x + 10, box.y, x - box.x - 14, box.h}, r.label, 15, ink);
-            ui.label({x, box.y, k - x - 5, box.h}, heading ? "Controller" : r.value, 15, ink);
-            ui.label({k + 5, box.y, end - k - 8, box.h}, heading ? "Keyboard" : *r.keys, 15, ink);
+            ui.label({box.x + 10, box.y, x - box.x - 14, box.h}, ui_lang::tr(r.label), 15, ink);
+            ui.label({x, box.y, k - x - 5, box.h}, heading ? ui_lang::tr("Controller") : ui_lang::tr(r.value), 15, ink);
+            ui.label({k + 5, box.y, end - k - 8, box.h}, heading ? ui_lang::tr("Keyboard") : ui_lang::tr(*r.keys), 15, ink);
             if (heading) continue;
             ui.fill(k, box.y + 5, 1, box.h - 10, p.line);
             if (active) ui.fill(keyboard_column ? k + 5 : x, box.bottom() - 3, (keyboard_column ? end - k : k - x) - 10, 2, p.edge);
@@ -356,7 +364,8 @@ void PageRows::render(Ui& ui, const UiRect& area, bool focused, int pinned, UiRe
                             r.slide ? Style::Slider : is_switch(r) ? Style::Switch :
                             r.change && !(pad && r.press) ? Style::Choice : Style::Action;
         const bool steps = !pad && r.change && (!r.choose || (r.press && !is_switch(r)));
-        const Field field{style, r.label, r.value, r.tag, r.enabled, r.bad, bool(r.other), steps,
+        const std::string value = ui_lang::tr_value(r.value);
+        const Field field{style, ui_lang::tr(r.label), value, ui_lang::tr(r.tag), r.enabled, r.bad, bool(r.other), steps,
                           style == Style::Switch ? float(r.current) : r.fraction};
         UiRect line = box;
         if (r.swatch.a) {
@@ -379,7 +388,7 @@ std::string PageRows::hint() const {
     if (r.change) out = r.slide ? "{Left/Right} Adjust" : "{Left/Right} Change";
     if (r.press && !r.press_hint.empty()) out += (out.empty() ? "" : "  ") + ("{Cross} " + r.press_hint);
     if (r.other && !r.other_hint.empty()) out += (out.empty() ? "" : "  ") + ("{Square} " + r.other_hint);
-    return out;
+    return ui_lang::tr_hint(out);
 }
 
 // --- a question ---
@@ -419,16 +428,22 @@ void PageQuestion::update(const MenuInput& m, std::span<const Pointer> pointer, 
 }
 
 void PageQuestion::render(Ui& ui) {
-    if (ui.landscape()) return gt3r::menu_dialog(ui, title_, lines_, no_, yes_, on_yes_button_, no_r_, yes_r_, &text_);
-    const float w = 380, h = 70 + 12 * float(lines_.size()), x = (ui.width() - w) / 2, y = (ui.height() - h) / 2;
+    const std::string title = ui_lang::tr_str(title_);
+    const std::string yes = ui_lang::tr_str(yes_);
+    const std::string no = ui_lang::tr_str(no_);
+    std::vector<std::string> lines;
+    lines.reserve(lines_.size());
+    for (const std::string& l : lines_) lines.push_back(ui_lang::tr_str(l));
+    if (ui.landscape()) return gt3r::menu_dialog(ui, title, lines, no, yes, on_yes_button_, no_r_, yes_r_, &text_);
+    const float w = 380, h = 70 + 12 * float(lines.size()), x = (ui.width() - w) / 2, y = (ui.height() - h) / 2;
     ui.fill(0, 0, ui.width(), ui.height(), Color{0, 0, 0, 170});
     ui.fill_round(x, y, w, h, 6, colors::kPanel);
     ui.frame_round(x, y, w, h, 6, 1, colors::kOutline);
-    ui.text(x + 16, y + 14, Ui::clip(title_, w - 32), colors::kAccent);
-    for (size_t i = 0; i < lines_.size(); ++i) ui.text(x + 16, y + 32 + 12 * float(i), Ui::clip(lines_[i], w - 32), colors::kText);
+    ui.text(x + 16, y + 14, Ui::clip(title, w - 32), colors::kAccent);
+    for (size_t i = 0; i < lines.size(); ++i) ui.text(x + 16, y + 32 + 12 * float(i), Ui::clip(lines[i], w - 32), colors::kText);
     yes_r_ = {x + w - 16 - 110, y + h - 28, 110, 18}, no_r_ = {x + w - 16 - 110 - 8 - 110, y + h - 28, 110, 18};
-    ui.button(no_r_, no_, !on_yes_button_, false);
-    ui.button(yes_r_, yes_, on_yes_button_, false);
+    ui.button(no_r_, no, !on_yes_button_, false);
+    ui.button(yes_r_, yes, on_yes_button_, false);
 }
 
 // --- the system's windows ---

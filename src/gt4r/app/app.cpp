@@ -10,6 +10,7 @@
 #include "gt4r/app/presence.h"
 #include "gt4r/app/updates.h"
 
+#include "gt4r/base/ui_lang.h"
 #include "gt4r/formats/course/course_recipe.h"
 #include "gt4r/input/player_controls.h"
 #include "gt4r/menu/game.h"
@@ -275,6 +276,7 @@ bool App::init(int argc, char** argv) {
     gt3r::delete_removed_mods(mods_dir()); // (what a game closed meanwhile left)
     config_path_ = data_dir_ + "config.ini";
     if (auto cfg = gt3r::IniDocument::load(config_path_)) config_ = std::move(*cfg);
+    ui_lang::set(ui_lang::parse(config_.get("ui", "language").value_or("en")));
     // iOS: the disc images and folders picked in the Files app's picker are readable again (their bookmarks), and those of the
     // app's own folder from an earlier install are found in this one's (the engine's platform/ios_files.h). Elsewhere nothing.
     {

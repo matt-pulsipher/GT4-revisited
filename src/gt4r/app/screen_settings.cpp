@@ -3,6 +3,7 @@
 // applied at once, except where a row says when.
 
 #include "gt4r/app/app.h"
+#include "gt4r/base/ui_lang.h"
 #include "gt4r/app/car_picker.h"
 #include "gt4r/campaign/campaign.h"
 #include "gt4r/formats/db/mod_cars.h"
@@ -106,7 +107,7 @@ class SettingsScreen : public Screen {
     gt3r::FrameRateMenu frame_rates_;
 
 public:
-    enum Page { kDisplay, kAudio, kControls, kViews, kDisc, kMods, kTouch, kPages };
+    enum Page { kDisplay, kAudio, kControls, kViews, kDisc, kMods, kTouch, kLanguage, kPages };
     static_assert(int(kDisplay) == kDisplayPage && int(kMods) == kModsPage && int(kDisc) == kDiscPage);
 
     SettingsScreen(App& app, int page, std::string install) : scripted_(app.scripted()), page_(std::clamp(page, 0, int(kPages) - 1)), install_(std::move(install)) {}
@@ -185,7 +186,7 @@ public:
         }
         if (!sub_page()) {
             const int next = sections_.input(app.pointer(), app.menu_dt());
-            if (next >= 0 && next < (app.touch_ui() ? kPages : kTouch)) return turn_to(app, page_at(app, next));
+            if (next >= 0 && next < page_count(app)) return turn_to(app, page_at(app, next));
         }
         if (m.pressed(PadButton::Triangle)) {
             back(app);
@@ -221,39 +222,42 @@ public:
                     sub ? kNames[page_] : "Back");
         UiRect area = gt3r::menu_body(ui);
         if (!sub) {
-            const size_t count = app.touch_ui() ? kPages : kTouch;
+            const size_t count = size_t(page_count(app));
             const char* names[kPages];
-            for (size_t i = 0; i < count; ++i) names[i] = kNames[page_at(app, int(i))];
+            for (size_t i = 0; i < count; ++i) names[i] = ui_lang::tr_cstr(kNames[page_at(app, int(i))]);
             area = sections_.draw(ui, area, {names, count}, section(app));
         }
         if (name_field_.active()) area = gt3r::menu_message(ui, area, name_field_.text + "_");
         else if (editing_sound_ && !sound_editor_->message().empty())
             area = gt3r::menu_message(ui, area, sound_editor_->message(), sound_editor_->error());
-        else if (!message_.empty()) area = gt3r::menu_message(ui, area, message_, message_bad_);
+        else if (!message_.empty()) area = gt3r::menu_message(ui, area, ui_lang::tr(message_), message_bad_);
         else if (page_ == kMods && !editing_sound_ && mod_.empty() && app.vfs() && app.vfs()->mods().empty())
-            area = gt3r::menu_message(ui, area, "No mods installed.");
+            area = gt3r::menu_message(ui, area, ui_lang::tr("No mods installed."));
         rows_.render(ui, area, !sections_.focused);
         std::string hint = sections_.focused ? "{Up/Down} Section   {Cross} Open" : rows_.hint();
         if (!sections_.focused && !selected_mod_.empty()) hint += "   {L2} Settings";
         const bool keyboard = Ui::prompts_keyboard() && !sub;
         const auto cycle = sub ? "" : keyboard ? "   {L1|Tab} Next section" : "   {L1} {R1} Section";
-        ui.footer(hint + cycle + (keyboard && !sections_.focused ? "   {Triangle|Escape} Sections" : "   {Triangle} Back"));
+        ui.footer(ui_lang::tr_hint(hint + cycle + (keyboard && !sections_.focused ? "   {Triangle|Escape} Sections" : "   {Triangle} Back")));
         rows_.overlay(ui);
-        if (job_ && (job_->stage() == InstallJob::Stage::Reading || job_->stage() == InstallJob::Stage::Installing)) work(ui, job_->stage() == InstallJob::Stage::Reading ? "Reading the archive" : "Installing", job_->progress());
-        if (dump_.running()) work(ui, "Saving the textures (" + std::to_string(dump_.saved()) + ")", dump_.progress(), "{Triangle}: stop");
+        if (job_ && (job_->stage() == InstallJob::Stage::Reading || job_->stage() == InstallJob::Stage::Installing)) work(ui, ui_lang::tr_str(job_->stage() == InstallJob::Stage::Reading ? "Reading the archive" : "Installing"), job_->progress());
+        if (dump_.running()) work(ui, "Saving the textures (" + std::to_string(dump_.saved()) + ")", dump_.progress(), ui_lang::tr_hint("{Triangle}: stop").c_str());
         if (question_.open()) question_.render(ui);
     }
 
 private:
-    static constexpr const char* kNames[kPages] = {"Display", "Audio", "Controls", "Views & replays", "Disc & saves", "Mods", "Touch"};
+    static constexpr const char* kNames[kPages] = {"Display", "Audio", "Controls", "Views & replays", "Disc & saves", "Mods", "Touch", "Language"};
 
     // Keep the public page numbers stable for launch shortcuts.
-    static constexpr Page kTouchOrder[] = {kDisplay, kAudio, kControls, kTouch, kViews, kDisc, kMods};
+    static constexpr Page kDesktopOrder[] = {kDisplay, kAudio, kControls, kViews, kDisc, kMods, kLanguage};
+    static constexpr Page kTouchOrder[] = {kDisplay, kAudio, kControls, kTouch, kViews, kDisc, kMods, kLanguage};
+    static int page_count(App& app) { return int(app.touch_ui() ? std::size(kTouchOrder) : std::size(kDesktopOrder)); }
+    static int page_at(App& app, int index) { return int(app.touch_ui() ? kTouchOrder[index] : kDesktopOrder[index]); }
     int section(App& app) const {
-        if (app.touch_ui())
-            for (int i = 0; i < kPages; ++i)
-                if (kTouchOrder[i] == page_) return i;
-        return page_;
+        const int count = page_count(app);
+        for (int i = 0; i < count; ++i)
+            if (page_at(app, i) == page_) return i;
+        return 0;
     }
 
     // A sub-page (a camera's, the song list, the benchmark's results, a mod's): its own page under its tab, back one step to it.
@@ -262,9 +266,8 @@ private:
                (page_ == kMods && (editing_sound_ || !mod_.empty()));
     }
 
-    static int page_at(App& app, int index) { return app.touch_ui() ? int(kTouchOrder[index]) : index; }
     void turn_by(App& app, int delta, bool keep_tabs) {
-        const int count = app.touch_ui() ? kPages : kTouch;
+        const int count = page_count(app);
         turn_to(app, page_at(app, (section(app) + delta + count) % count), keep_tabs);
     }
     void turn_to(App& app, int page, bool keep_tabs = false) {
@@ -347,6 +350,7 @@ private:
         case kTouch: return touch(app);
         case kViews: return views(app);
         case kDisc: return disc(app);
+        case kLanguage: return language(app);
         default:
             if (editing_sound_) {
                 page_title_ = "Car sound editor";
@@ -830,6 +834,20 @@ private:
                 a->save_config();
             });
         }
+    }
+
+    // --- Language ---
+
+    void language(App& app) {
+        rows_.heading("Interface");
+        const std::string now = ui_lang::code(ui_lang::current());
+        rows_.pick("Language", {{"en", "English"}, {"es", "Español"}}, now, [&app](const std::string& v) {
+            const ui_lang::Lang lang = ui_lang::parse(v);
+            ui_lang::set(lang);
+            app.config().set("ui", "language", ui_lang::code(lang));
+            app.save_config();
+        });
+        rows_.info("In-game menus", "Uses the disc's own language");
     }
 
     // --- Views & replays ---

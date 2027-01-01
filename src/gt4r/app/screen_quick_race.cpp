@@ -34,6 +34,7 @@
 #include "gt4r/app/car_picker.h"
 #include "gt4r/app/course_picker.h"
 #include "gt4r/app/page.h"
+#include "gt4r/base/ui_lang.h"
 #include "gt4r/app/race_common.h"
 #include "gt4r/app/text_field.h"
 
@@ -351,7 +352,7 @@ public:
             if (ready || preview.event) line(cars_->name(car_.label));
         }
         p.rows.render(ui, area, true, ready ? int(p.rows.rows.size()) - 1 : -1, start_button, "{Start}");
-        ui.footer(p.rows.hint() + (ready && !pad ? "   {Start} Start" : "") + "   {Triangle} Back");
+        ui.footer(ui_lang::tr_hint(p.rows.hint() + (ready && !pad ? "   {Start} Start" : "") + "   {Triangle} Back"));
         p.rows.overlay(ui);
         if (question_.open()) question_.render(ui);
     }

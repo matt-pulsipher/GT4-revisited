@@ -6,6 +6,7 @@
 #include "gt4r/app/app.h"
 #include "gt4r/app/game_options.h"
 #include "gt4r/app/page.h"
+#include "gt4r/base/ui_lang.h"
 #include "gt4r/input/player_controls.h"
 #include "platform/render_scale.h"
 
@@ -144,7 +145,7 @@ public:
         }
         std::string hint = rows_.hint();
         if (selected_binding()) hint += "  {Select|Delete} Clear";
-        ui.footer(hint + (to_game_ ? "   {Triangle} Return to game" : "   {Triangle} Back"));
+        ui.footer(ui_lang::tr_hint(hint + (to_game_ ? "   {Triangle} Return to game" : "   {Triangle} Back")));
         rows_.overlay(ui);
         if (capturing_) {
             std::string held;
@@ -154,9 +155,10 @@ public:
             const float w = std::min(safe.w - 24, 400.0f), x = safe.x + (safe.w - w) / 2, y = safe.y + (safe.h - 148) / 2;
             ui.fill(0, 0, ui.width(), ui.height(), Color{0,0,0,170});
             ui.fill(x, y, w, 148, p.panel);
-            ui.label({x + 16, y + 6, w - 32, 34}, target_.label, 20, p.bright, 0, gt3r::FontFace::Title);
+            ui.label({x + 16, y + 6, w - 32, 34}, ui_lang::tr(target_.label), 20, p.bright, 0, gt3r::FontFace::Title);
             const auto remaining = std::to_string(int(std::ceil(std::max(0.0, capture_left_))));
-            ui.label({x + 16, y + 40, w - 32, 24}, releasing_ ? "Release all buttons, keys and pedals" : "Press a control  (" + remaining + " s)", 16, p.ink);
+            const std::string prompt = ui_lang::current() == ui_lang::Lang::Es ? "Pulsa un control  (" + remaining + " s)" : "Press a control  (" + remaining + " s)";
+            ui.label({x + 16, y + 40, w - 32, 24}, releasing_ ? ui_lang::tr_str("Release all buttons, keys and pedals") : prompt, 16, p.ink);
             ui.label({x + 16, y + 65, w - 32, 20}, held, 15, p.bright);
             gt3r::menu_button(ui, {x + 12, y + 91, w - 24, 48}, ui.touch() ? "Cancel" : "{Triangle} Cancel");
         }

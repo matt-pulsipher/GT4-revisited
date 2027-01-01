@@ -11,6 +11,7 @@
 #include "gt4r/app/car_icon.h"
 #include "gt4r/app/editor_popups.h"
 #include "gt4r/app/page.h"
+#include "gt4r/base/ui_lang.h"
 #include "gt4r/menu/save_editor.h"
 #include "gt4r/menu/save_editor_prologue.h"
 #include "gt4r/save/campaign_files.h"
@@ -312,13 +313,13 @@ private:
         slots_.draw(ui, body, int(list_.size()) + 2, [&](int i, UiRect r, bool selected, bool held) {
             if (i >= int(list_.size())) {
                 const char* action = i == int(list_.size()) ? "Open a memory card or game data file" : "Open a save folder";
-                gt3r::menu_row(ui, r, action, ">", selected, false, true, held);
+                gt3r::menu_row(ui, r, ui_lang::tr(action), ">", selected, false, true, held);
                 return;
             }
             const auto& item = list_[size_t(i)];
             gt3r::menu_row(ui, r, item.label, item.value, selected, false, item.readable, held);
         });
-        ui.footer("{Up/Down} Select   {Cross} Open   {Triangle} Back");
+        ui.footer(ui_lang::tr_hint("{Up/Down} Select   {Cross} Open   {Triangle} Back"));
     }
 
     void fail(std::string text) { message_ = std::move(text), bad_ = true; }
@@ -583,25 +584,25 @@ private:
         const Row* current = fields_.selected >= 0 && fields_.selected < int(rows_.size()) ? &rows_[size_t(fields_.selected)] : nullptr;
         const std::string& car = current && !current->car.empty() ? current->car : p.car;
         const bool icon = !car.empty() && header.w >= 680;
-        gt3r::menu_header(ui, heading, identity, &back, "Back", save_button_.x - (icon ? 76 : 0));
+        gt3r::menu_header(ui, ui_lang::tr(heading), identity, &back, ui_lang::tr("Back"), save_button_.x - (icon ? 76 : 0));
         app_.set_back_button(back);
-        gt3r::menu_button(ui, save_button_, edited_ ? "Save *" : "Save", false, edited_);
+        gt3r::menu_button(ui, save_button_, ui_lang::tr(edited_ ? "Save *" : "Save"), false, edited_);
         const auto tabs_text = tabs();
         std::vector<const char*> names;
-        for (const auto& name : tabs_text) names.push_back(name.c_str());
+        for (const auto& name : tabs_text) names.push_back(ui_lang::tr_cstr(name.c_str()));
         auto body = sections_.draw(ui, gt3r::menu_body(ui), names, tab_);
         if (icon) {
             pictures_.draw(app_, car, save_button_.x - 69, header.y + 4);
         }
-        if (!message_.empty()) body = gt3r::menu_message(ui, body, message_, bad_);
-        else if (!sections_.focused && current && !current->hint.empty()) body = gt3r::menu_message(ui, body, current->hint, false, 2);
+        if (!message_.empty()) body = gt3r::menu_message(ui, body, ui_lang::tr(message_), bad_);
+        else if (!sections_.focused && current && !current->hint.empty()) body = gt3r::menu_message(ui, body, ui_lang::tr(current->hint), false, 2);
         fields_.render(ui, body, !sections_.focused);
         p.sel = fields_.selected;
         p.top = fields_.scroll.first;
         const std::string hint = sections_.focused ? "{Up/Down} Section   {Cross} Open" : fields_.hint();
         const bool to_sections = Ui::prompts_keyboard() && !sections_.focused && stack_.size() == 1;
         const auto cycle = Ui::prompts_keyboard() ? "   {L1|Tab} Next section" : "   {L1} {R1} Section";
-        ui.footer(hint + cycle + "   {Start} Save" + (to_sections ? "   {Triangle|Escape} Sections" : "   {Triangle} Back"));
+        ui.footer(ui_lang::tr_hint(hint + cycle + "   {Start} Save" + (to_sections ? "   {Triangle|Escape} Sections" : "   {Triangle} Back")));
         fields_.overlay(ui);
     }
 
