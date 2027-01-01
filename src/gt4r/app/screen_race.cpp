@@ -5921,6 +5921,10 @@ public:
         // The photo drive's race has no number of laps: its display shows the lap alone (✔ the original's GT mode photo drive at
         // Tsukuba: "Lap 1", the position, the lap clock, the best and last lap), and no count ends it.
         if (setup_.sequence == "photo_drive") setup_.laps = 0;
+        // The menus' work as the race is asked for (0x114250 fills it for the event's page: the race's label, its laps and its
+        // length): the pages that show the laps show this race's, not the race before's (the work is made anew when the race is
+        // asked for, and its laps are filled again when the race's quick menu opens).
+        if (menus_) menu::publish_laps(menus_->game(), setup_.laps);
         // The photo drive's start (RaceGTmode on the single player's conductor, the race's label "photo_drive" its RACE row): the
         // row gives car 0 a distance (+0x14, -30 m) and a speed (+0x42, 30 km/h), so the car starts there on the move, kind 2,
         // driven by its computer driver to the line (vf30 0x347618); no hold (vf10 0x3475B8 answers 0 with a speed for car 0); the

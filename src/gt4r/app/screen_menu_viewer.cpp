@@ -15,6 +15,7 @@
 #include "gt4r/app/menu_movies.h"
 #include "gt4r/app/screen_saves.h"
 #include "gt4r/save/host_files.h"
+#include "gt4r/formats/db/race_events.h"
 #include "gt4r/app/suspend_resume.h"
 #include "gt4r/race/suspend_career.h"
 #include "gt4r/race/suspend_checkpoint.h"
@@ -676,6 +677,8 @@ private:
             }
             // The chosen race's course is begun a frame after the page it was chosen on is left: that frame reads the next page's pictures.
             if (!race_) app.course_ahead().want(app.vfs(), app.gpu(), menu::chosen_course(*runtime_));
+            // The event page's laps (the work's "Laps"): the event's own, not the race before's.
+            publish_event_laps(app);
             // (The loading page takes no keys.)
             const bool keys_on = !loading_ || !loading_->active();
             // Select does the same as the button (where the page's scripts do nothing with it).
@@ -1487,7 +1490,30 @@ private:
     Uint64 last_frame_ = 0;
     long long credits_ = -1; // a scripted run's credits; -1: the game's own
     std::optional<menu::RaceRequest> race_; // what the running menus asked for at their end
+    std::string event_laps_race_;           // the event whose laps the work carries (its page's)
     App* app_ = nullptr;                    // set when the menus start running
+
+    // Gran Turismo mode's event page shows the race's laps (the work's "Laps"): the event's own row's, not the race before's
+    // (the work is made anew when a race is asked for, and it carries the race's laps when the race's quick menu opens). Only a
+    // new event's page fills them: the page's own change of them (its SettingPopup) is left alone.
+    void publish_event_laps(App& app) {
+        const menu::LiveWidget* page = runtime_->current_page();
+        if (!page || page->name != "EventCourseRoot") return;
+        const std::string race = runtime_->vm().lookup("GTmodeProject::EventCourseRoot::last_select_race").as_string();
+        if (race.empty() || race == event_laps_race_) return;
+        event_laps_race_ = race;
+        db::SpecDb* sdb = app.db();
+        if (!sdb) return;
+        try {
+            gt3r::Vfs* vfs = app.vfs();
+            const db::RaceEvents events(*sdb, [vfs](const std::string& path) { return vfs->read(path); });
+            const std::string region = app.disc() ? app.disc()->info().region : std::string("us");
+            if (const std::optional<db::RaceEvent> e = db::find_event(events, race, region))
+                menu::publish_laps(runtime_->game(), db::event_laps(e->laps));
+        } catch (const std::exception& ex) {
+            LOG_WARN("Menus: the event's laps: %s", ex.what());
+        }
+    }
     void draw_resume_button(Ui& ui, float x) {
         resume_button_ = {};
         if (!player_ || suspend_runs_.empty() || (loading_ && loading_->active()) || suspend_prompt_.active) return;

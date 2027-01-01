@@ -134,6 +134,11 @@ void hold_every_license(Runtime& rt);
 // The quick work of the game's state (made on first use).
 QuickWork& quick_work(GameState& game);
 
+// The race's laps as the menus' work carries them (0x114250 fills the work for the event's page, with the race's label, its
+// laps and its length): the pages that show the laps show this race's, not the race before's (the work is made anew when a
+// race is asked for, and its laps are filled again when the race's quick menu opens).
+void publish_laps(GameState& game, int laps);
+
 // The race's menus' project for a race sequence ("single_race" -> "quick-arcade"); empty for one
 // without.
 std::string quick_project(const std::string& sequence);

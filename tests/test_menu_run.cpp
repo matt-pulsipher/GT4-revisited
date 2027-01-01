@@ -371,6 +371,17 @@ TEST(menu_laps_without_request) {
     CHECK(menu::laps_without_request(g, "solo_event", false, 0) == 0);
 }
 
+// The menus' work carries the race's laps (0x114250 fills it for the event's page, with the race's label and its length): the
+// pages that show the laps show this race's, not the race before's.
+TEST(menu_work_carries_the_race_laps) {
+    menu::GameState g;
+    menu::quick_work(g).set("Laps", 2); // (the race before's)
+    menu::publish_laps(g, 3);
+    CHECK(menu::quick_work(g).get("Laps") == 3);
+    menu::publish_laps(g, 0); // (a race without laps: the photo drive's)
+    CHECK(menu::quick_work(g).get("Laps") == 3);
+}
+
 // The game's state: the options as text and back, the sequencing the scripts set, the race
 // request read once a project finished.
 TEST(menu_game_state) {
