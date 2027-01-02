@@ -10,7 +10,18 @@
 [Matthew Pulsipher](https://github.com/matt-pulsipher) with help from contributors.
 Revisited is free. I don’t accept donations. Fundraisers for third-party builds are independent of Revisited.
 
-I’m pausing public bug reports and feature requests to spend more of my spare time on the engine.
+I maintain this project in my spare time. Reports help me decide what to work on.
+I may fix a problem without replying, and I can’t promise a response or a timeline.
+I don’t provide individual technical support. Please search [existing issues](https://github.com/matt-pulsipher/GT4-revisited/issues?q=is%3Aissue) before filing.
+
+- [Report a bug](https://github.com/matt-pulsipher/GT4-revisited/issues/new?template=bug_report.yml) in an official build. Attach `gt4r.log` from
+  **Settings → Disc & saves → Data folder**. After restarting, include `gt4r.prev.log` for the previous session.
+  If your build offers **Export diagnostics**, you can attach the reviewed ZIP instead.
+- [Propose a change](https://github.com/matt-pulsipher/GT4-revisited/issues/new?template=feature_request.yml) for one specific problem. Explain who it affects
+  and what you’ve tried. A proposal doesn’t commit the project to implementing it.
+- [Community server feedback](https://github.com/matt-pulsipher/GT4-revisited/issues/new?template=community_server.yml) is for setup, configuration and gaps in the
+  [server guide](https://github.com/matt-pulsipher/GT4-revisited/blob/master/docs/PUBLIC_LOBBIES.md). Send player reports and membership requests to the server operator.
+
 [Pull requests](https://github.com/matt-pulsipher/GT4-revisited/pulls) are welcome. Thanks to everyone who has tested the game,
 reported bugs or contributed fixes. You can follow [releases](https://github.com/matt-pulsipher/GT4-revisited/releases) for updates.
 
