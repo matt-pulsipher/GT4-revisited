@@ -51,6 +51,7 @@ struct ModCarDef {
     std::vector<std::string> skipped_settings;   // settings from another mod format, once per feature
     std::optional<u16> year;
     std::optional<u32> price;
+    std::optional<u8> roof; // GENERIC_CAR +0x14: 0 fixed, 1 convertible, 2 open
     std::optional<u8> category; // GENERIC_CAR +0x11: 0 normal, 1 racing, 2 tuning, 3 concept
     bool for_sale = true;       // [dealer] for_sale
     bool list_new = true;       // [dealer] list: on the dealer's New cars page (`new`, `both`)

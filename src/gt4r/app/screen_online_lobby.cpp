@@ -35,6 +35,7 @@
 #include "gt4r/net/identity.h"
 #include "gt4r/net/presence_text.h"
 #include "gt4r/sim/session.h"
+#include "net/saved_servers.h"
 #include "net/socket.h"
 #include "vfs/gamebanana_install.h"
 
@@ -87,7 +88,7 @@ public:
         read_config(app.config());
         if (!available_) status("This disc has no online races", true);
         // Too old for the relay: said at once, every time Online battle opens.
-        else if (updates().required() && !app.scripted()) updates().open_dialog();
+        else if (updates().required() && !app.scripted() && gt3r::net::official_server(online_server(app.config()))) updates().open_dialog();
     }
 
     ~OnlineLobbyScreen() override {
@@ -214,6 +215,7 @@ private:
     // ---- The lobby's side (app/online_lobby.h).
 
     gt3r::IniDocument& config() override { return app_.config(); }
+    std::string community_data_dir() const override { return app_.data_dir(); }
     void save_config() override { app_.save_config(); }
     SDL_Window* window() const override { return SDL_GetRenderWindow(app_.renderer()); }
     bool game_keyboard() const override { return app_.touch_ui(); }
@@ -228,6 +230,7 @@ private:
     void note_update_required(const rv::UpdateRequired& u) override { updates().note_required(app_, u); }
     std::string start_hint() const override { return "Internet & LAN"; }
     u16 default_port() const override { return net::kLanPort; }
+    const gt3r::Vfs* online_vfs() const override { return app_.vfs(); }
     std::string default_server() const override { return online_server(app_.config()); }
     std::string suggested_server() const override { return kOfferedServer; }
     std::string default_name() const override { return net::online_name(std::nullopt); }
@@ -279,7 +282,7 @@ private:
         if (!session.is_host()) return;
         auto settings = session.settings();
         prepare_course(settings);
-        settings.hud_overlays = hud_overlays_;
+        settings.hud_overlays = session.no_mods() ? rv::HudPolicy::Off : hud_overlays_;
         if (settings.course != session.course() || settings.course_mod != session.settings().course_mod ||
             settings.hud_overlays != session.settings().hud_overlays) {
             starting_ = false;
@@ -1035,7 +1038,7 @@ private:
         auto cycle = [&](u8& v, int n) { v = u8((int(v) + step + n + 1) % (n + 1)); };
         net::LobbyLimits& r = limits_;
         switch (row) {
-        case kRMods: r.mods = !r.mods; break;
+        case kRMods: if (net::lobby().session().no_mods()) return; r.mods = !r.mods; break;
         case kRTuned: r.garage_cars = !r.garage_cars; break;
         case kRSettings: r.stock_settings = !r.stock_settings; break;
         case kRCars: r.any_car = !r.any_car; break;
@@ -1070,6 +1073,7 @@ private:
         // (a rule: its arrows the host's)
         auto rule = [&](const char* label, std::string value, const char* help) { p.rows.push_back({label, std::move(value), help, "", host, host}); };
         rule("Mod cars", r.mods ? "Allowed: other players can download them" : "Not allowed", "Cars added by mods. Players who don't have one can download it.");
+        if (net::lobby().session().no_mods()) p.rows.back() = {"Mod cars", "Not allowed", "Disabled by this server.", "", false, false};
         rule("Tuned cars", r.garage_cars ? "Allowed" : "Stock cars only", "GT Mode garage cars with parts the stock car doesn't have. Tires are a separate rule.");
         rule("Car settings", r.stock_settings ? "Stock only" : "Allowed",
              saved_assists_ ? "Stock settings allow changes to ASM and TCS on Spec II. Other settings must stay stock."
@@ -1851,6 +1855,7 @@ private:
     net::LobbyLimits rules_now() const {
         net::Lobby& l = net::lobby();
         net::LobbyLimits r = l.host() || !l.active() ? limits_ : l.host_member().limits;
+        if (l.session().no_mods()) r.mods = false;
         if (l.loose_course && l.loose_course(course_now())) r.tires = net::kAllTires;
         return r;
     }
@@ -1876,6 +1881,7 @@ private:
             if (car) m.choice = c;
             if (host) {
                 m.rules = rules_, m.limits = limits_, m.course = l.session().course();
+                if (l.session().no_mods()) m.limits.mods = false;
                 if (m.grid.by != grid_) m.grid = {grid_, {}};
             }
         });

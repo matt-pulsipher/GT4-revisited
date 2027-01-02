@@ -490,10 +490,16 @@ Result GameSave::load_game(GameState& s, Load what) {
     if (!file_payload) return Result::InvalidFile;
     // The garage file first, so a game whose garage does not match leaves the state as it was.
     std::optional<Bytes> garage = read("garage");
-    if (!garage || garage->size() < kHeader || (for_resume && !complete_garage(garage->size(), layout_))) return Result::InvalidFile;
+    // Older Android builds could stop after deleting garage but before renaming garage.new.
+    // Only consider the staged file when the original is absent. Require a complete matching
+    // revision and every referenced car, including when discovering the slot in the list.
+    const bool staged = !garage && !codes_.campaign && !host::exists(folder_ + "garage");
+    if (staged) garage = read("garage.new");
+    const bool strict = for_resume || staged;
+    if (!garage || garage->size() < kHeader || (strict && !complete_garage(garage->size(), layout_))) return Result::InvalidFile;
     GameState loaded = s;
     std::vector<int> wanted;
-    const bool cars = what != Load::Summary || codes_.campaign; // (a campaign's save is refused for a slot that does not decode)
+    const bool cars = what != Load::Summary || strict; // (a campaign's save is refused for a slot that does not decode)
     if (!read_release(*file_payload, loaded, codes_, layout_, cars ? &wanted : nullptr)) return Result::InvalidFile;
     if (!restore_records(loaded, *file, *garage)) return Result::InvalidFile;
     read_mod_courses(loaded);
@@ -504,8 +510,13 @@ Result GameSave::load_game(GameState& s, Load what) {
     // 0x1CDCC0), so its next save matches. Money and the stamp come from the file either way. ❓ The program takes another game's
     // file too, its header deciphered with this game's key (noise for money); here that is refused.
     if (get32(h + 0x38) != loaded.garage_key) return Result::DifferentMemoryCard;
-    if (get32(h + 0x2C) != loaded.garage_serial && get32(h + 0x30) != loaded.garage_serial)
+    if (get32(h + 0x2C) != loaded.garage_serial && get32(h + 0x30) != loaded.garage_serial) {
+        // Stock game data keeps the previous serial. The next garage can already
+        // have advanced both slots by the time the provider removes the old file.
+        const u32 next = loaded.garage_serial == ~u32(0) ? 1 : loaded.garage_serial + 1;
+        if (staged && get32(h + 0x2C) != next && get32(h + 0x30) != next) return Result::DifferentMemoryCard;
         loaded.garage_serial = get32(h + 0x2C) ? get32(h + 0x2C) : get32(h + 0x30);
+    }
     loaded.money = s64(u64(get32(h)) << 32 | get32(h + 4));
     const size_t slot_bytes = garage_slot(garage->size());
     for (int i : wanted) {
@@ -517,10 +528,13 @@ Result GameSave::load_game(GameState& s, Load what) {
                 e.refresh_livery();
                 continue;
             }
-        if (for_resume) return Result::InvalidFile;
+        if (strict) return Result::InvalidFile;
         // ❓ A slot that does not decode: the car as its entry describes it.
         e.kept_flags &= ~u64(2);
     }
+    if (staged && what != Load::Summary &&
+        (host::exists(folder_ + "garage") || !host::rename(folder_ + "garage.new", folder_ + "garage")))
+        return Result::DeviceError;
     // Options and what the menus keep that a saved game does not hold stay as they were.
     for (const auto& [name, value] : s.options)
         if (!loaded.options.count(name)) loaded.options[name] = value;

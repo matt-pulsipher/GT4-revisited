@@ -13,6 +13,7 @@
 #include "gt4r/sim/program_tables_prologue.h"
 
 #include "base/hitch.h"
+#include "render/replay_depth.h"
 #include "base/log.h"
 #include "gt4r/audio/race_sound.h"
 #include "gt4r/audio/app_sound.h"
@@ -2473,7 +2474,7 @@ void RaceWorld::Impl::add_pit_crew(std::vector<render::DrawItem>& out, size_t ca
 }
 
 void RaceWorld::render(Ui& ui, const SDL_FRect& rect, std::span<const race::CarState> cars, const race::ViewPose& pose, size_t focus, int hidden, int half,
-                       bool covered, bool needed) {
+                       bool covered, bool needed, bool trackside) {
     Impl& m = *impl_;
     const bool first_view = half <= 0;
     Impl::ViewState& v = m.views[first_view ? 0 : 1];
@@ -2488,10 +2489,23 @@ void RaceWorld::render(Ui& ui, const SDL_FRect& rect, std::span<const race::CarS
     const bool resized = size != std::exchange(view_size_, size);
     const bool drawn = covered_.next(covered, needed || history || snapshot_ || resized, keep_last_);
     Scene scene = collect(cars, pose, focus, hidden, half, aspect, rect.h, drawn);
-    // The camera's near plane, where the guard band clips too (docs/formats/camera.md "Near and far"). (The backdrop's far plane
-    // lies a hundred times as far as the scenery's.)
+    // Keep the lens guard and culling unchanged. Only the depth projection of a
+    // clear trackside shot needs more precision on legacy OpenGL ES.
     scene.options.guard_near = pose.near;
-    render::Mat4 proj = render::perspective(pose.fovy(aspect), aspect, pose.near, scene.far * 100.0f);
+    const float fovy = pose.fovy(aspect);
+    const auto frustum = render::Frustum::symmetric(fovy, aspect);
+    float zn = pose.near;
+    if (render::gles::remaps_depth() && trackside && half < 0 && !lens_ && !pose.on_board && course_) {
+        zn = render::replay_near(pose.near, pose.near, scene.focus_car_dist, frustum, pose.eye, pose.view,
+            [&](RVec eye, RVec forward, float distance, float radius) {
+                for (const auto& car : cars) {
+                    const auto& p = car.position;
+                    if (render::replay_vehicle_near(eye, {p.x, p.y, p.z})) return false;
+                }
+                return course_->occluder().clear_foreground(eye, forward, distance, radius);
+            });
+    }
+    render::Mat4 proj = render::perspective(fovy, aspect, zn, scene.far * 100.0f);
     if (lens_) {
         proj.at(0, 2) += lens_->shear_x, proj.at(1, 2) += lens_->shear_y;
         proj = proj * lens_->after;
@@ -2500,7 +2514,7 @@ void RaceWorld::render(Ui& ui, const SDL_FRect& rect, std::span<const race::CarS
     }
     const Uint64 draw = SDL_GetTicksNS();
     gt3r::hitch::work.setup_ms += double(draw - start) / 1e6;
-    draw_view(ui, *v.view, rect, cars, pose, proj, render::Frustum::symmetric(pose.fovy(aspect), aspect), scene);
+    draw_view(ui, *v.view, rect, cars, pose, proj, frustum, scene);
     gt3r::hitch::work.draw_ms += double(SDL_GetTicksNS() - draw) / 1e6;
     if (v.frame == 5) {
         const race::CarState& me = cars[std::min(focus, cars.size() - 1)];

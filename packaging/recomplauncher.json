@@ -176,7 +176,8 @@
     "{data}/replays",
     "{data}/photos",
     "{data}/usb",
-    "{data}/gt4r-options.txt"
+    "{data}/gt4r-options.txt",
+    "{data}/community"
   ],
   "retroachievements": true,
   "mods": {

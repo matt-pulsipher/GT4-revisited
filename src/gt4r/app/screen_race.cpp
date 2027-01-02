@@ -75,6 +75,7 @@
 #include "gt4r/race/race_recording.h"
 #include "gt4r/race/recorded_race.h"
 #include "gt4r/save/game_data.h"
+#include "gt4r/save/auto_ghost.h"
 #include "gt4r/save/best_lap_card.h"
 #include "gt4r/save/codec.h"
 #include "gt4r/save/host_files.h"
@@ -2774,10 +2775,20 @@ public:
         const double mine = double(flow_.car(0).counter) * len + me.course_v, its = double(ghost_counter_at_start_) * len + double(g.course_v) + (g.course_v + 1.0f < ghost_v0_ ? len : 0.0f);
         return its > mine ? place + 1 : place;
     }
-    void begin_ghost(bool watched_or_demo) {
+    bool supports_ghost() const {
         const std::string& q = setup_.sequence;
         const bool license = q == "license" && setup_.conductor != race::Conductor::Training;
-        ghost_on_ = ghost_option_ && !watched_or_demo && !gt3_road_ && world_->session() && (q == "time_trial" || q == "freerun" || license);
+        return !gt3_road_ && world_->session() && (q == "time_trial" || q == "freerun" || license);
+    }
+    save::AutoGhostMode auto_ghost_mode() const { return auto_mode_; }
+    void set_auto_ghost(save::AutoGhostMode mode) {
+        if (mode != auto_mode_) pending_ghost_.reset();
+        auto_mode_ = mode;
+    }
+    const GhostLap* pending_ghost() const { return pending_ghost_.get(); }
+    void ghost_saved() { pending_ghost_.reset(); }
+    void begin_ghost(bool watched_or_demo) {
+        ghost_on_ = ghost_option_ && !watched_or_demo && supports_ghost();
         ghost_current_ = {}, ghost_flags_ = 0, ghost_lap_open_ = false, ghost_run_done_ = false, ghost_pads_ = true;
         ghost_held_ = false;
         ghost_run_ = {}, ghost_at_ = 0;
@@ -2796,13 +2807,19 @@ public:
         return m;
     }
     void keep_ghost(s64 ms) {
-        if (!ghost_current_.seed || !ghost_pads_ || ghost_current_.frames.empty() || ms <= 0 || (ghost_best_ && ms >= ghost_best_->ms)) return;
+        if (!ghost_current_.seed || !ghost_pads_ || ghost_current_.frames.empty() || ms <= 0) return;
+        const bool faster = !ghost_best_ || ms < ghost_best_->ms;
+        if (!faster && auto_mode_ != save::AutoGhostMode::Latest) return;
         auto lap = std::make_shared<GhostLap>(std::move(ghost_current_));
         lap->ms = ms;
         // On Online the file is the whole best run, not just the records from its first controllable step.
         // Preserve it now. The next run will clear records_ even when it does not improve the time.
         if (is_license(setup_.sequence) && release_ == sim::Release::OnlineTest && recording_ && records_.size() == size_t(shown_steps_))
             lap->license_run = recording(true);
+        // Only automatic storage follows Latest. Playback, the Analyzer and Save Best Lap
+        // keep the visit's fastest lap even when a slower one finishes before the next save.
+        if (auto_mode_ != save::AutoGhostMode::Off) pending_ghost_ = lap;
+        if (!faster) return;
         ghost_best_ = std::move(lap);
         if (best_run_.total_ms <= 0 || ms < best_run_.total_ms) best_run_.load(ms, ghost_best_->sections);
         LOG_INFO("Drive: the ghost: a lap of %lld ms, %zu records", (long long)ms, ghost_best_->frames.size());
@@ -2873,9 +2890,9 @@ public:
     // +0xE48C, RaceFreeRun's +0xE84C) and a loaded file's (vf72 with 1, 0x3EA908: +0xE66C / +0xEA2C, where vf64 loads); ❓ which
     // of them the save writes is not read (here the ghost's lap). Online license runs have the countdown and the
     // whole test in a version-5 stream. A lap starting with a recorder uses the version-4 header.
-    Bytes ghost_recording() const {
-        if (!ghost_best_ || !ghost_best_->seed || !disc_ || !db_) return {};
-        if (!ghost_best_->license_run.empty()) return ghost_best_->license_run;
+    Bytes ghost_recording(const GhostLap* lap) const {
+        if (!lap || !lap->seed || !disc_ || !db_) return {};
+        if (!lap->license_run.empty()) return lap->license_run;
         race::RecordingSetup rs;
         const db::Labels *races = db_->labels("RACE"), *courses = db_->labels("COURSE");
         std::optional<u32> event;
@@ -2885,22 +2902,22 @@ public:
         if (event && races) rs.event = u64(races->table_id) << 32 | *event;
         if (course && courses) rs.course = u64(courses->table_id) << 32 | *course;
         rs.race_class = is_license(setup_.sequence) ? "RaceLicense" : "RaceFreeRun";
-        rs.laps = setup_.laps, rs.time_ms = ghost_best_->ms, rs.best_ms = ghost_best_->ms;
+        rs.laps = setup_.laps, rs.time_ms = lap->ms, rs.best_ms = lap->ms;
         rs.playlist = setup_.playlist_bytes;
         std::vector<sim::Entry> entries = world_->session_entries();
         entries.resize(1);
         entries[0].equipment.bytes[0x18] = u8(world_->setup().entries[0].paint);
         std::vector<replay::PadRecord> records;
-        for (const race::PadRecord& f : ghost_best_->frames) records.push_back(replay::PadRecord{f.bytes});
+        for (const race::PadRecord& f : lap->frames) records.push_back(replay::PadRecord{f.bytes});
         replay::Demonstration d = race::make_recording(rs, entries, records);
         // The recorder's header: +0x02 the units, +0x03 their remainder, +0x0C the share, +0x10 the lap's time, +0x54 the car's
         // record (0x10A0 bytes), +0x10F4 its body's contacts (❓ not kept: none).
         Bytes h(0x14F4, 0);
-        h[2] = ghost_best_->moment.units, h[3] = ghost_best_->moment.remainder;
-        std::memcpy(&h[0xC], &ghost_best_->moment.share, 4);
-        const u32 ms = u32(ghost_best_->ms);
+        h[2] = lap->moment.units, h[3] = lap->moment.remainder;
+        std::memcpy(&h[0xC], &lap->moment.share, 4);
+        const u32 ms = u32(lap->ms);
         std::memcpy(&h[0x10], &ms, 4);
-        std::copy_n(ghost_best_->record.begin(), std::min<size_t>(ghost_best_->record.size(), 0x10A0), h.begin() + 0x54);
+        std::copy_n(lap->record.begin(), std::min<size_t>(lap->record.size(), 0x10A0), h.begin() + 0x54);
         d.streams[0].state = std::move(h);
         return d.encode(sim::Program::load(*disc_));
     }
@@ -4321,8 +4338,12 @@ public:
         if (mount_ == kTvView) replay_camera_.reset();
         view_cut_ = true;
     }
-    // [cameras] race_views: the game's three views, or ours as well; in_car_shake.
-    void set_view_options(bool all, bool shake) { all_views_ = all, camera_.set_shake(shake); }
+    // [cameras] race_views: the game's three views, or ours as well; in_car_shake; look_around (all, or car visible too).
+    void set_view_options(bool all, bool shake, bool look_all, bool keep_body) {
+        all_views_ = all;
+        camera_.set_shake(shake);
+        camera_.set_look_all(look_all, keep_body);
+    }
     // Looking aside: the controller's left and right views, and a free right stick.
     void set_look(bool left, bool right, float x, float y) { camera_.set_sideways(left, right), camera_.set_stick(x, y); }
 
@@ -4392,11 +4413,12 @@ public:
             c.up = {u.x * co - r.x * si, u.y * co - r.y * si, u.z * co - r.z * si};
             cars = rocked_, posed = rocked_;
         }
-        race::ViewPose pose = current_pose(posed, look_back);
+        bool trackside = false;
+        race::ViewPose pose = current_pose(posed, look_back, &trackside);
         // (A cut is shown at once: two shots of one trackside camera stand too close together for blend_poses to tell.)
         const bool blended = blend && !view_cut_ && start_prev_.active() == start_camera_.active();
         if (blended) pose = race::blend_poses(previous_pose(look_back), pose, blend_);
-        mod_camera(pose, posed, blended ? blend_ : 1.0f);
+        if (mod_camera(pose, posed, blended ? blend_ : 1.0f)) trackside = false;
         // A cut's dissolve: the last picture frozen at the cut, over the new one as it fades. Its weight falls from 1 to 0 by the
         // frame's time over the dissolve's seconds and the frozen picture is drawn at its square (RacePS2Base::vf108 0x342B28;
         // Prologue's alike, 0x3810F8).
@@ -4429,7 +4451,7 @@ public:
                 }
                 world_->set_lens(lens);
             }
-            world_->render(ui, rect, cars, pose, focus(), pose.body_hidden ? int(focus()) : -1, -1, covered, covered && dissolve_near());
+            world_->render(ui, rect, cars, pose, focus(), pose.body_hidden ? int(focus()) : -1, -1, covered, covered && dissolve_near(), trackside);
         }
         // A license test's end: the picture fades out and in round its staff coming out (race +0xCF54); its replay's fades out
         // with it and ends there.
@@ -4816,12 +4838,12 @@ public:
 
     // Camera mods (docs/OVERLAYS.md in the engine, on_camera): offline single-view races, watched races and replays. The
     // change is the picture's only: the cameras' own state and the simulation never see it.
-    void mod_camera(race::ViewPose& pose, std::span<const race::CarState> cars, float blend) {
+    bool mod_camera(race::ViewPose& pose, std::span<const race::CarState> cars, float blend) {
         namespace overlay = gt3r::overlay;
         if (!app_ || !mod_visuals_allowed_ || net_ || setup_.online || menu_scene_ || page_demo_ || setup_.eye || cars.empty() ||
             !app_->overlays.camera_active()) {
             mod_camera_cut_ = true;
-            return;
+            return false;
         }
         const size_t f = focus() < cars.size() ? focus() : 0;
         const race::CarState& me = cars[f];
@@ -4843,7 +4865,9 @@ public:
         c.has_wheels = true;
         for (size_t i = 0; i < 4; ++i) c.wheels[i] = {me.wheels[i].travel, me.wheels[i].on_ground};
         overlay::CameraPose out;
-        if (app_->overlays.camera(c, out)) pose.eye = out.eye, pose.view = out.view, pose.fov = out.fov;
+        if (!app_->overlays.camera(c, out)) return false;
+        pose.eye = out.eye, pose.view = out.view, pose.fov = out.fov;
+        return true;
     }
     // The screen's camera editor, free photo mode and benchmark keep the game's own views.
     void allow_mod_visuals(bool on) { mod_visuals_allowed_ = on; }
@@ -4851,7 +4875,7 @@ public:
     const char* mod_view_ = "other"; // (current_pose's view for the mods: overlay::Camera::view)
 
     // The camera now: the opening shots, the replay cameras, or the car's view.
-    race::ViewPose current_pose(std::span<const race::CarState> cars, bool look_back) {
+    race::ViewPose current_pose(std::span<const race::CarState> cars, bool look_back, bool* trackside = nullptr) {
         const size_t f = focus() < cars.size() ? focus() : 0;
         const race::CarState& me = cars[f];
         const render::Mat4 body = world_->visual(f).body_matrix(me);
@@ -4878,6 +4902,11 @@ public:
         if (!posed && view == kTvView && tv_valid_) {
             pose = tv_pose_, posed = true;
             const race::ReplayRecord* r = replay_camera_.record();
+            if (trackside && !setup_.eye) {
+                using Kind = race::DiveDirector::Kind;
+                *trackside = diving() ? dive_.kind() == Kind::Point || dive_.kind() == Kind::Fixed
+                                      : r && !r->car_frame() && r->looks_at_car();
+            }
             name = !r ? "other" : r->looks_at_car() ? "trackside" : r->car_frame() ? "onboard" : "other";
         }
         // Prologue's shots: a lens of A degrees shows 10 / 7 of the width ours does (✔ against the original's start, grid page and
@@ -5400,6 +5429,8 @@ private:
     LapRun ghost_run_;                           // the ghost's car while its lap runs
     std::optional<race::CarState> ghost_now_, ghost_prev_; // it as shown after the last step and the one before (show_ghost)
     bool ghost_option_ = true, ghost_on_ = false, ghost_shown_ = true, ghost_lap_open_ = false, ghost_run_done_ = false, ghost_pads_ = true;
+    save::AutoGhostMode auto_mode_ = save::AutoGhostMode::Off;
+    std::shared_ptr<const GhostLap> pending_ghost_;
     int ghost_counter_ = 0, ghost_counter_at_start_ = 0;
     float ghost_v0_ = 0;
     size_t ghost_at_ = 0;
@@ -6213,6 +6244,7 @@ public:
             for (size_t i = 0; i < v.playlist_played.size(); ++i) setup_.playlist->rows()[i].played = v.playlist_played[i] != 0;
         }
         read_catalog(app);
+        resumed_ = true; // The checkpoint supplies its own ghost.
         start(app);
         if (race_ && menus_) race_->set_ghost_option(menu::settings_of(menus_->game()).ghost);
         if (!race_ || !race_->install_suspension(cp, record))
@@ -6231,7 +6263,6 @@ public:
         run_fuel_usage_ = race_->world().setup().fuel_usage;
         // The restored run was built without a start of its own (the snapshot holds where it is): the next run on this screen
         // builds the race again (rebuild_resumed). The player's settings stay the player's; without the menus, Exit leaves.
-        resumed_ = true;
         setup_.scripted = menus_ == nullptr;
         career_linked_ = v.career_linked != 0;
         if (menus_) {
@@ -6297,6 +6328,7 @@ public:
         LOG_INFO("Camera editor: %s, %s with %s", editor_->camera().name.c_str(), setup_.course.c_str(), setup_.car.c_str());
     }
     ~RaceScreen() override {
+        save_auto_ghost_if_updated(app_);
         if (race_) finish_export(app_, true); // (a screen gone mid-export: what was written is kept; sound, pacing back)
         feedback_.stop(app_.input(), 0);
         report();
@@ -6311,6 +6343,7 @@ public:
     }
 
     bool landscape_ui() const override { return !race_; }
+    bool uses_photo_keys() const override { return (free_photo_ || (photo_ && !photo_saving_)) && !export_setup_ && !export_; }
     bool menu_input_any_device() const override { return !race_; }
     bool follows_aspect() const override { return race_ != nullptr; } // (Drive's lists are the app's own page)
     bool view_fills_narrow() const override { return race_ != nullptr && !quick_; } // (the race's menus: at 4:3 at least)
@@ -6384,11 +6417,14 @@ public:
             results_asked_ = true, read_results_ahead(app);
         if (race_) {
             const auto word = [&](const char* key, const char* otherwise) { return gt3r::to_lower(app.config().get("cameras", key).value_or(otherwise)); };
-            race_->set_view_options(word("race_views", "original") == "all", word("in_car_shake", "on") != "off");
+            const std::string look_around = word("look_around", "original");
+            race_->set_view_options(word("race_views", "original") == "all", word("in_car_shake", "on") != "off",
+                                    look_around == "all" || look_around == "all_car_visible", look_around == "all_car_visible");
             race_->allow_mod_visuals(!editor_ && !free_photo_ && !benchmark_);
         }
         if (race_) race_->set_lap_named(settings_.display.config), race_->age_notice(dt);
         gt4_photo_pause_ = gt3r::to_lower(app.config().get("replays", "gt4_photo_pause").value_or("on")) != "off";
+        if (paused_ && race_) configure_auto_ghost(app);
         if (race_) race_->set_effect_settings(app.effect_settings()), race_->set_replay_style(settings_.replay_mode == "DIVE" ? race::ReplayStyle::Dive : settings_.replay_display ? race::ReplayStyle::Display : race::ReplayStyle::Plain), race_->set_replay_display(settings_.replay_display);
         if (benchmark_) {
             if (!race_ || !race_->replaying() || benchmark_->complete()) {
@@ -8286,6 +8322,7 @@ private:
     // ---- The pause: the game's pause movie (menu/common/pause.strb) and its entries.
 
     void open_pause(App& app) {
+        save_auto_ghost_if_updated(app);
         paused_ = true;
         pause_result_.clear();
         suspend_target_ = {};
@@ -8833,6 +8870,7 @@ private:
         // (The time trial's and free run's Demonstration: its run is not offered as the page's replay; ❓ not read.)
         if (demo_ && (sequence_ == "time_trial" || sequence_ == "freerun")) can = 0;
         report_result();
+        save_auto_ghost_if_updated(app_);
         if (session_kind() && !demo_) return enter_quick(can, false);
         enter_quick(can);
     }
@@ -8867,7 +8905,10 @@ private:
             const int level = prize_level();
             r.result = level == 0 ? "gold" : level == 1 ? "silver" : level == 2 ? "bronze" : "failed";
             r.name = entered_name_;
-            if (r.finished && level <= 2) race_->ghost_run_graded(s64(r.time_ms));
+            if (r.finished && level <= 2) {
+                race_->ghost_run_graded(s64(r.time_ms));
+                save_auto_ghost_if_updated(app_);
+            }
         } else if (sequence_ == "mission") {
             r.kind = menu::RaceResult::Kind::Mission;
         } else if (sequence_ == "championship") {
@@ -9363,7 +9404,7 @@ private:
         };
         if (best_lap) {
             // Save Best Lap Replay: the program's GhostData in a card's folder (save/best_lap_card.h), beside the game's save.
-            const Bytes data = race_->ghost_recording();
+            const Bytes data = race_->ghost_recording(race_->ghost_best());
             pending->kb = int((save::scrambled_size(data.size()) + 0x100 + 1023) / 1024) + 2;
             save::ReplayParticulars p;
             size_t course_row = 0x1FF; // the program's missing row (-1) in nine bits
@@ -9932,8 +9973,71 @@ private:
         return setup_.spec_ii->race_laps(setup_.laps);
     }
 
+    std::string auto_ghost_dir(App& app) const {
+        if (setup_.online || saved_replay_ || setup_.world_record || prologue_hud_ || !app.disc()) return {};
+        if (menus_ && menus_->config().campaign_test) return {};
+        return menus_ && !menus_->data_dir().empty() ? menus_->data_dir() : app.games_dir();
+    }
+
+    std::string auto_ghost_key_for_race() const {
+        if (!race_ || !race_->supports_ghost()) return {};
+        const std::string& seq = sequence_.empty() ? setup_.sequence : sequence_;
+        return save::auto_ghost_key(seq, setup_.race, setup_.course, race_->world().car_label(0));
+    }
+
+    void configure_auto_ghost(App& app) {
+        const auto mode = save::parse_auto_ghost(app.config().get("replays", "auto_ghost").value_or("off"));
+        if (mode == race_->auto_ghost_mode()) return;
+        race_->set_auto_ghost(mode);
+        if (mode == save::AutoGhostMode::Off || race_->ghost_available() || race_->has_run() || resumed_ || demo_ || spectator_) return;
+        const std::string dir = auto_ghost_dir(app);
+        const std::string key = auto_ghost_key_for_race();
+        if (dir.empty() || key.empty()) return;
+        try {
+            const std::optional<Bytes> bytes = save::load_auto_ghost(dir, key);
+            if (!bytes) return;
+            std::string why;
+            const std::optional<replay::Demonstration> d = replay::Demonstration::parse(*bytes, sim::Program::load(*app.disc()), &why);
+            if (d && race_->load_ghost(*d)) {
+                LOG_INFO("Drive: auto ghost loaded (%s, %d ms)", key.c_str(), d->time_ms);
+            } else {
+                LOG_WARN("Drive: auto ghost %s does not load%s%s", key.c_str(), why.empty() ? "" : ": ", why.c_str());
+            }
+        } catch (const std::exception& e) {
+            LOG_WARN("Drive: auto ghost %s failed to load: %s", key.c_str(), e.what());
+        }
+    }
+
+    void save_auto_ghost_if_updated(App& app) {
+        if (!race_ || !race_->pending_ghost()) return;
+        if (demo_ || spectator_) return;
+        const std::string dir = auto_ghost_dir(app);
+        const std::string key = auto_ghost_key_for_race();
+        if (dir.empty() || key.empty()) return;
+        try {
+            const auto* lap = race_->pending_ghost();
+            const Bytes data = race_->ghost_recording(lap);
+            const s64 ms = lap->ms;
+            const auto result = save::save_auto_ghost(dir, key, race_->auto_ghost_mode(), data, ms, [&](ByteSpan existing) -> std::optional<s64> {
+                const std::optional<replay::Demonstration> d = replay::Demonstration::parse(existing, sim::Program::load(*app.disc()));
+                return d && d->time_ms > 0 ? std::optional<s64>(d->time_ms) : std::nullopt;
+            });
+            if (result == save::AutoGhostResult::Failed) {
+                LOG_WARN("Drive: could not write auto ghost %s", key.c_str());
+                return; // Keep the pending lap for the next save point.
+            }
+            race_->ghost_saved();
+            if (result == save::AutoGhostResult::Written)
+                LOG_INFO("Drive: auto ghost saved (%s, %lld ms, %zu bytes), best lap %lld ms", key.c_str(), (long long)ms, data.size(),
+                         race_->ghost_best() ? (long long)race_->ghost_best()->ms : 0LL);
+        } catch (const std::exception& e) {
+            LOG_WARN("Drive: auto ghost %s failed to save: %s", key.c_str(), e.what());
+        }
+    }
+
     // The race let go but for its course and cars, for the same race built again.
     RaceParts close_race() {
+        save_auto_ghost_if_updated(app_);
         hud_.reset();
         RaceParts parts;
         if (race_) parts = race_->world().take_parts();
@@ -10022,6 +10126,7 @@ private:
             if (setup_.world_record && !saved_mode_.first.empty()) mode = saved_mode_; // (a saved replay's, as its file says)
             race_->set_card(menus_ ? menus_->game().race.tire : 4, is_license(seq) ? "=" + license_title() : mode.first != "NOTHING" ? mode.first : "ARCADE_SINGLE_RACE",
                             seq == "mission" ? mode.second : -1);
+            configure_auto_ghost(app);
             work_ms_.clear(), interval_ms_.clear(), scale_.clear();
             last_frame_ns_ = 0, clock_ = 0;
         } catch (const std::exception& e) {

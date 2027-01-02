@@ -6,6 +6,7 @@
 #include "app/landscape.h"
 #include "base/log.h"
 #include "base/config.h"
+#include "net/saved_servers.h"
 #include "net/session.h"
 
 #include <algorithm>
@@ -51,32 +52,27 @@ void Updates::set_enabled(App& app, bool on) {
     app.save_config();
 }
 
-std::string Updates::server(App& app) {
-    const std::string s = online_server(app.config());
-    return s.empty() ? std::string(kOfferedServer) : s;
-}
-
 void Updates::startup(App& app, bool network) {
     const gt3r::IniDocument& cfg = app.config();
-    latest_ = read_version(cfg, "update_latest");
-    min_online_ = read_version(cfg, "update_min_online");
-    dismissed_ = read_version(cfg, "update_dismissed");
-    url_ = cfg.get("online", "update_url").value_or("");
-    if (!web_url(url_)) url_.clear();
-    checked_ = cfg.get("online", "update_checked").value_or("");
+    // Older caches could have come from any user-supplied relay.
+    if (cfg.get("online", "update_source") == gt3r::net::kOfficialServer) {
+        latest_ = read_version(cfg, "update_latest");
+        min_online_ = read_version(cfg, "update_min_online");
+        dismissed_ = read_version(cfg, "update_dismissed");
+        url_ = cfg.get("online", "update_url").value_or("");
+        if (!web_url(url_)) url_.clear();
+        checked_ = cfg.get("online", "update_checked").value_or("");
+    }
     update_due(); // the answer kept may already call for the prompt
-    // The online races' server is asked at startup (none when the player chose none).
+    // Preserve the existing startup opt-out for players who disabled networking.
     const std::string chosen = online_server(cfg);
-    if (network && enabled(app) && !chosen.empty()) start(app, chosen);
+    if (network && enabled(app) && !chosen.empty()) check_now(app);
 }
 
-void Updates::check_now(App& app) { start(app, server(app)); }
-
-void Updates::start(App& app, const std::string& server) {
-    (void)app;
+void Updates::check_now(App&) {
     state_ = State::Checking;
     error_.clear();
-    check_.start(server, ours(), rv::this_platform());
+    check_.start(gt3r::net::kOfficialServer, ours(), rv::this_platform());
 }
 
 void Updates::poll(App& app) {
@@ -125,6 +121,7 @@ void Updates::update_due() {
 
 void Updates::store(App& app) {
     gt3r::IniDocument& cfg = app.config();
+    cfg.set("online", "update_source", gt3r::net::kOfficialServer);
     cfg.set("online", "update_latest", latest_.known() ? latest_.number() : "");
     cfg.set("online", "update_min_online", min_online_.known() ? min_online_.number() : "");
     cfg.set("online", "update_url", url_);

@@ -2,11 +2,11 @@
 
 // The update check and the update dialog (docs/specs/net.md "Versions and updates").
 //
-// The check (net/version_check.h): one small message to the relay server with this game's version, platform and game id; the
+// The check (net/version_check.h): one small message to the official server with this game's version, platform and game id; the
 // answer is the latest release, the oldest version that may play online (min_online) and the release page. It runs
 // - at startup when config.ini [online] update_check is not "off" and a server has been chosen ([online] server: none is
 //   contacted before the player chooses one);
-// - on Settings > Disc & saves > Check now (the chosen server, else the one the online page offers).
+// - on Settings > Disc & saves > Check now (the official server).
 // The last answer is kept in [online] update_latest, update_min_online, update_url, update_checked, so a start without a network
 // still knows. Scripted runs use only that unless GT4R_UPDATE_CHECK=1: they never reach a live server.
 //
@@ -40,7 +40,6 @@ public:
 
     static bool enabled(App& app); // [online] update_check (default on)
     static void set_enabled(App& app, bool on);
-    static std::string server(App& app); // the one asked: [online] server, else the offered one
 
     bool known() const { return latest_.known() || min_online_.known(); }
     bool available() const;
@@ -73,7 +72,6 @@ public:
     void set_answer(App& app, const net::VersionAnswer& a);
 
 private:
-    void start(App& app, const std::string& server);
     void store(App& app);
     void update_due();
     void close_dialog(App& app, bool later);

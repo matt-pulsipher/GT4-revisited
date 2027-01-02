@@ -16,6 +16,7 @@
 #include "gt4r/script/adc.h"
 #include "gt4r/save/game_data.h"
 #include "gt4r/race/car_liveries.h"
+#include "gt4r/race/car_spec.h"
 #include "gt4r/race/mod_car_body.h"
 #include "gt4r/sim/car_spec.h"
 #include "gt4r/sim/equipment.h"
@@ -255,6 +256,20 @@ TEST(mod_car_yaw_inertia) {
     CHECK(yaw("yaw_heavier") == 18);
     CHECK(yaw("yaw_large") == 37);
     CHECK(yaw("yaw_written") == 12);
+}
+
+TEST(mod_car_roof) {
+    const std::string car = "[car]\nlabel = coupe\nname = Coupe\ndonor = cobra_67\n";
+    const auto inherited = db::parse_mod_car(car, nullptr);
+    const auto fixed = db::parse_mod_car(car + "roof = Fixed\n", nullptr);
+    const auto convertible = db::parse_mod_car(car + "roof = convertible\n", nullptr);
+    const auto open = db::parse_mod_car(car + "roof = open\n", nullptr);
+    CHECK(inherited && !inherited->roof);
+    CHECK(fixed && fixed->roof == 0 && fixed->show_driver);
+    CHECK(convertible && convertible->roof == 1);
+    CHECK(open && open->roof == 2);
+    std::string why;
+    CHECK(!db::parse_mod_car(car + "roof = typo\n", &why) && why.find("[car] roof") != std::string::npos);
 }
 
 TEST(mod_car_optional_sections) {
@@ -614,13 +629,22 @@ TEST(mod_car_at_its_dealer) {
 TEST(mod_car_open_top_menus) {
     Disc* disc = gt4_disc();
     if (!disc) SKIP("no Gran Turismo 4 disc");
-    const std::string list = write_car("gt4r_test_open_02.ini", "[car]\nlabel = gt4r_test_open_02\nname = Open Test `02\nmaker = Caterham\nprice = 23456\ndonor = caterham_7_fb_02\n");
+    std::string list = write_car("gt4r_test_open_02.ini", "[car]\nlabel = gt4r_test_open_02\nname = Open Test `02\nmaker = Caterham\nprice = 23456\ndonor = caterham_7_fb_02\n");
+    list += write_car("roof_fixed.ini", "[car]\nlabel = roof_fixed\nname = Fixed\ndonor = cobra_67\nroof = fixed\n");
+    list += write_car("roof_choice.ini", "[car]\nlabel = roof_choice\nname = Choice\ndonor = m3_04\nroof = convertible\n");
+    list += write_car("roof_open.ini", "[car]\nlabel = roof_open\nname = Open\ndonor = m3_04\nroof = open\n");
     std::unique_ptr<menu::Runtime> rt = menus_with(*disc, list);
     rt->boot();
     const auto type = [&](const char* car) {
         return rt->vm().call(rt->vm().lookup("main::menu::MCarData::GetOpenModelType"), std::vector<script::Value>{script::Value::string(car)}).as_float();
     };
     CHECK(type("caterham_7_fb_02") == 2 && type("gt4r_test_open_02") == 0 && type("cobra_67") == 1);
+    CHECK(type("roof_fixed") == 0 && type("roof_choice") == 1 && type("roof_open") == 0);
+    auto& db = *menu::natives_of(*rt)->db().db;
+    CHECK(race::open_top_kind(db, "gt4r_test_open_02") == 2);
+    CHECK(race::open_top_kind(db, "roof_fixed") == 0);
+    CHECK(race::open_top_kind(db, "roof_choice") == 1);
+    CHECK(race::open_top_kind(db, "roof_open") == 2);
 }
 
 // A mod installed while the game runs (an online download): its car added to the database read already, the cars in before kept.

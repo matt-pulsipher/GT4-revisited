@@ -54,11 +54,12 @@ u32 get8(const Bytes& b, size_t o) { return o < b.size() ? b[o] : 0; }
 void apply_wing_policy(Bytes& car, const ModCarDef& d) {
     if (d.allow_wing) put8(car, 0x16, *d.allow_wing ? 0 : 1);
 }
-// A car file's own values on its GENERIC_CAR row: price, year, category, the wing, for sale (the maker is the caller's).
+// A car file's own values on its GENERIC_CAR row: price, year, category, roof, the wing, for sale (the maker is the caller's).
 void apply_car_values(Bytes& car, const ModCarDef& d) {
     if (d.price) put32(car, 0x08, *d.price);
     if (d.year) put16(car, 0x0C, *d.year);
     if (d.category) put8(car, 0x11, (get8(car, 0x11) / 100) * 100 + *d.category);
+    if (d.roof) put8(car, 0x14, *d.roof);
     // GT Auto and the save editor both read this flag through isChangeWingDisabled.
     apply_wing_policy(car, d);
     put8(car, 0x12, d.for_sale ? get8(car, 0x12) & ~1u : get8(car, 0x12) | 1u);
@@ -351,6 +352,12 @@ std::optional<ModCarDef> parse_mod_car(std::string_view text, std::string* error
                     else if (c == "concept") d.category = 3;
                     else if (c == "rally") warn("[car] category: this game has no rally category; the donor's is kept");
                     else return fail("[car] category is normal, racing, tuning or concept, not '" + v + "'");
+                } else if (key == "roof") {
+                    const std::string roof = to_lower(v);
+                    if (roof == "fixed") d.roof = 0;
+                    else if (roof == "convertible") d.roof = 1;
+                    else if (roof == "open") d.roof = 2;
+                    else return fail("[car] roof is fixed, convertible or open, not '" + v + "'");
                 } else if (key == "allow_wing") {
                     d.allow_wing = yes(v);
                 } else if (key == "fit_body") {
