@@ -1204,6 +1204,12 @@ void Runtime::open_page(std::shared_ptr<LiveWidget> page, bool replace, std::fun
             if (c) fresh_cars(*c);
     };
     fresh_cars(*page);
+    // Special Conditions reuses the course page. Its script writes the lap count after the fade, so start with
+    // the same blank label as on the first visit. The script supplies the localized text and any length multiplier.
+    if (project_name_ == "gtmode" && page->name == "EventCourseRoot") {
+        if (const auto fg = page->child("FG1"))
+            if (const auto score = fg->child("score")) score->set_property("text", Value::string({}));
+    }
     // A page's root window calls keepMusic with its bgm string (mRootWindow::vf90 0x23502C;
     // empty when the layout omits bgm, stopping sequenced music without touching streams).
     // Prologue's layouts name no music, so leave its music untouched when bgm is absent.
