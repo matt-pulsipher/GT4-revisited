@@ -266,9 +266,12 @@ named like the folder, `thumbnail` (the particulars below), `icon0.ico` (the dis
 bytes: the moment the lap starts from, the lap's time at +0x10, the car's record at +0x54, then its stream), scrambled as a replay. Loading
 one (RaceBase::vf63 0x3894C0, RaceSolitaire::vf64 0x3EAE40) makes it the race's ghost. ✔ A B-1 bronze run saved (12 KB of data, 28 KB with
 its other files, the original's card shows 23 KB) and loaded again: its ghost stops on the run's place to the millimetre. MODE_SAVE_BESTLAP_REPLAY
-lists the best lap folders; MODE_LOAD_BESTLAP_REPLAY those of the race's course, of any car (the course's code is what the
-sequence gives the manager, 0x11CF30; the car's is of no account: a best lap replayed with another car is a ghost to race
-against on the same course, its own car running it). The original's default title `"B" License1` is the page's own (✔ ours
+lists every best lap folder for replacement. MODE_LOAD_BESTLAP_REPLAY allows a different car on the same course.
+The manager receives both codes, but only the course goes into the filter (0x17C6B0). Time Trial and Free Run
+request their own mode (0x112B1C, 0x1173E8). A license run also requests the test number and clears the spectator
+flag in the filter (0x11CF44). The Analyzer requests the mode and any test number, with either spectator flag
+(0x10FFA4). A negative filter field accepts any value (FileGT4::vf10, US 0x1CD900, Spec II 0x1AADA0).
+The original's default title `"B" License1` is the page's own (✔ ours
 the same). A version-5 B-1 best run on Spec II has a full control stream including the countdown and no recorder
 header. The app writes that form for complete Online license runs and can also read its earlier version-4 files.
 A best lap made on a physical console still needs testing.
@@ -279,7 +282,7 @@ the submode, 23 the license flag and 24 the spectator flag. The first unused num
 kind (0x1CD5F8, 0 through 998) goes in bits 32–41. For B-1 on both US retail and Spec II the 100 m course
 is row 104, mode 4, submode 1. The first run's ID 0x808868 gives `emU5YYY`. On the same test card the
 original listed both runs with the matching fields and ignored copies with a different course or mode.
-The app also checks the thumbnail so older folders with arbitrary names still load. A replacement is
+The app reads the equivalent fields from the thumbnail so older folders with arbitrary names still load. A replacement is
 written to a separate folder before removing the selected run.
 
 ### The Replay Theater's play list

@@ -455,8 +455,12 @@ struct GameState {
         std::function<bool(const std::string& title, const std::string& path)> save;
     };
     std::shared_ptr<PendingReplay> pending_replay;
-    // The race's course (label) for Load Best Lap Replay's list (0x11CF30 hands the card manager the course's code).
-    std::string ghost_course;
+    // The card manager's selection for Load Best Lap Replay and the Analyzer. The car is not a filter.
+    struct BestLapFilter {
+        std::string course, mode; // course label and replay mode name, as in PendingReplay
+        int submode = -1;         // test number, -1 for any
+        bool driver_only = false;
+    } best_lap_filter;
     // The pictures the scripts hold as texture chunks (a card file's getIconTexture): an image face's `image_chunk` is the
     // picture's name here.
     std::map<std::string, gt3r::Tex1::Image> chunk_pictures;
