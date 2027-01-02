@@ -9110,14 +9110,8 @@ private:
             menus_->game().next_menu_arg = "MODE_SAVE_BESTLAP_REPLAY";
             menus_->start_project("labomode");
         } else if (command == "COMMAND_LOAD_GHOST") {
-            // Load Best Lap Replay: the program's project labomode on its load page (0x11CF08, 0x10FEE8: next_menu_arg
-            // MODE_LOAD_BESTLAP_REPLAY: the best lap replays of this course and car), then the menus again; the replay chosen is the
-            // ghost (load_ghost: update_quick on the way back).
             option_ = true, loading_ghost_ = !prologue_hud_;
-            menus_->game().replay_file.clear();
-            menus_->game().ghost_course = setup_.course, menus_->game().ghost_car = race_->world().setup().entries[0].label;
-            menus_->game().next_menu_arg = "MODE_LOAD_BESTLAP_REPLAY";
-            menus_->start_project(prologue_hud_ ? "memcard" : "labomode");
+            open_best_lap_list(false);
         } else if (command == "COMMAND_LOGGER" && !prologue_hud_) {
             // The Analyzer (0x10FEE8): the project logger with the race's two tracks; CanLogger kept to be put back.
             logger_ = true, logger_load_ = -1, logger_can_ = w.get("CanLogger"), logger_loaded_a_ = false;
@@ -9166,6 +9160,16 @@ private:
         menus_->game().logger = src;
         menus_->start_project("logger");
     }
+    // Time Trial and Free Run select the race mode (0x112B1C, 0x1173E8). A license also selects its test
+    // and requires a driver's lap (0x11CF44). The Analyzer accepts either spectator flag (0x10FFC8).
+    void open_best_lap_list(bool analyzer) {
+        menu::GameState& g = menus_->game();
+        g.replay_file.clear();
+        const auto [mode, submode] = race_mode();
+        g.best_lap_filter = {setup_.course, mode, submode, !analyzer && is_license(sequence_)};
+        g.next_menu_arg = "MODE_LOAD_BESTLAP_REPLAY";
+        menus_->start_project(prologue_hud_ ? "memcard" : "labomode");
+    }
     // The best lap replay chosen from the card's list (`path`, cleared after), read with the disc's program and given to
     // `take` (path, replay): one that does not read, or that `take` turns down, is logged.
     template <class Take>
@@ -9199,10 +9203,7 @@ private:
         }
         if (g.logger && g.logger->load_track >= 0) {
             logger_load_ = g.logger->load_track;
-            g.replay_file.clear();
-            g.ghost_course = setup_.course, g.ghost_car = race_->world().setup().entries[0].label; // (the race's course and car's files)
-            g.next_menu_arg = "MODE_LOAD_BESTLAP_REPLAY";
-            menus_->start_project("labomode");
+            open_best_lap_list(true);
             return;
         }
         logger_ = false;

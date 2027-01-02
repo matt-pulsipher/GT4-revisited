@@ -17,6 +17,7 @@ Add a race to Sunday Cup, turn it into a championship or build a new grid from s
 - Choose **Standing** or **Rolling** in supported Quick Race, Arcade and custom events. **Default** keeps the original start. Press Square for **Filter / Sort** in the event and campaign car pickers. Compare stock specifications and keep your filters as you fill the grid (#981, #965).
 - The car picker and save editor offer the special BLACK finishes. Home and Garage show the saved paint chip (#983, #990).
 - In fields larger than six, cars ghost once all four wheels enter the pit lane. Race Monitor can follow all 32 cars and the B-spec display toggle leaves pit controls available (#984, #960).
+- **Load Best Lap Replay** and the Analyzer now let you compare different cars on the same course in the same race mode. License ghosts must match the test number (#1005).
 
 ## Mods, sound and online play
 

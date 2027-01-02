@@ -240,24 +240,23 @@ bool this_games_replay(GameNatives& n, const std::string& path) {
 
 } // namespace
 
-// The card manager's files by its mode: the best lap modes list the best lap replays alone (a card's folder <product>B...:
-// FileGT4ReplayBest), Load Best Lap Replay those of the race's course and car (the sequence gives the manager the car's and
-// the course's codes, 0x11CF30; ❓ the manager's own filter is not read); the others every replay. The data folder's
-// replays are both games': each game's list has its own alone.
+// FileGT4::vf10 (0x1CD900) compares the course, mode and any requested submode and spectator flag.
+// Read those fields from the thumbnail so older saves with arbitrary folder names work too. The save
+// page lists every best lap for replacement. Other modes list all replays of the running game.
 std::vector<std::string> replays_for(GameNatives& n, const std::string& mode) {
     std::vector<std::string> all = saved_replays(n.rt.data_dir());
     std::erase_if(all, [&](const std::string& path) { return !this_games_replay(n, path); });
     if (mode != "MODE_SAVE_BESTLAP_REPLAY" && mode != "MODE_LOAD_BESTLAP_REPLAY") return all;
     std::vector<std::string> out;
-    const GameState& g = n.state();
-    const std::string& course = g.ghost_course.empty() ? g.race.course : g.ghost_course;
-    const std::string& car = g.ghost_car.empty() ? g.race.car : g.ghost_car;
+    const auto& filter = n.state().best_lap_filter;
     for (const std::string& path : all) {
         const std::filesystem::path folder = std::filesystem::path(path).parent_path();
         if (std::filesystem::path(path).filename() != folder.filename() || !save::is_best_lap_folder(folder.filename().string())) continue;
         if (mode == "MODE_LOAD_BESTLAP_REPLAY") {
             const std::optional<save::ReplayParticulars> p = save::decode_particulars(read_file(folder / "thumbnail"));
-            if (!p || p->course_label != course || n.db().label(p->car) != car) continue;
+            if (!p || p->course_label != filter.course || save::kReplayModes[p->mode] != filter.mode) continue;
+            if (filter.submode >= 0 && p->submode != filter.submode) continue;
+            if (filter.driver_only && p->spectator) continue;
         }
         out.push_back(path);
     }
