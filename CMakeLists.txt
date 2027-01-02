@@ -82,7 +82,7 @@ endif()
 # (that file is written for the top of a tree, so it is not added as a subdirectory).
 file(GLOB_RECURSE GT3R_ENGINE_SOURCES CONFIGURE_DEPENDS ${GT3R_DIR}/src/*.cpp)
 list(FILTER GT3R_ENGINE_SOURCES EXCLUDE REGEX "/src/app/")
-add_library(gt3r_engine STATIC ${GT3R_ENGINE_SOURCES})
+add_library(gt3r_engine STATIC ${GT3R_ENGINE_SOURCES} ${GT3R_DIR}/third_party/monocypher/monocypher.c)
 gt3r_add_achievements(gt3r_engine)
 target_include_directories(gt3r_engine PUBLIC ${GT3R_DIR}/src)
 gt3r_enable_gamebanana(gt3r_engine)

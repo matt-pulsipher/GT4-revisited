@@ -321,6 +321,7 @@ void Lobby::change(const std::function<void(Member&)>& f) {
 
 // Offer each missing package once. The host's mod car rule covers the wheels too.
 void Lobby::fetch_packages() {
+    if (session_.no_mods()) return;
     const bool cars = wants_package && on_package && (!ask_downloads || host_member().limits.mods);
     const bool liveries = wants_livery && on_livery;
     for (const auto& [id, m] : members_) {

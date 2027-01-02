@@ -326,8 +326,8 @@ shows which renderer the app chose.
   *Previous log* give you access to app data and the last two sessions (`gt4r.log` and `gt4r.prev.log`).
   Logs omit your account name from paths. Check the last line after an unexpected exit.
 
-  *Check for updates* defaults to *At startup* and uses the selected relay server. Choose *Manually* to
-  check only on demand. *Check now* uses the default server if you chose *None*. The page lists the
+  *Check for updates* defaults to *At startup* and uses `gt3r.gameversions.com`. Choose *Manually* to
+  check only on demand. *None* skips startup checks. *Check now* always asks the official server. The page lists the
   installed version, latest version and minimum version for online play. A notice appears once per new
   release with *Download update*, *Later* and *Release notes*. Local and LAN play remain available.
   With `RECOMPLAUNCHER=1`, the launcher handles updates. *Online version check* only tells you when
@@ -1549,8 +1549,10 @@ race each other, and the European, Japanese, Simplified Chinese and Traditional 
 Gran Turismo 4: Prologue has no such race. Leaving the lobby goes back to where it was opened.
 
 1. The first page connects. *Create session* and *Join with code* go through a relay server, for players who are not
-   on one network: the first time, the server's name is offered to confirm or change, and nothing is sent to any server
-   before that. *Host a race* opens a lobby on the local network (UDP port 47634, or one of the next three); *Join by
+   on one network. Under *Relay server*, use *Add server* to save an address shared by your group.
+   On [Community Servers](PUBLIC_LOBBIES.md) with discovery, *Browse public races* lists compatible open sessions.
+   New sessions start private. In *Race rules*, choose *List publicly* and confirm *Anyone on this server* to list one.
+   *Host a race* opens a lobby on the local network (UDP port 47634, or one of the next three); *Join by
    address* takes the host's address. Lobbies found on the local network are listed below the relay server: Cross joins one.
 2. The header shows the session code or direct address and who is waiting. Select copies the code or the host's
    address with its port. If the host has several addresses, choose the one to share.

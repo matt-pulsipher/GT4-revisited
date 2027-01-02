@@ -7,6 +7,7 @@
 #include "gt4r/net/presence_text.h"
 #include "gt4r/net/version_check.h"
 #include "gt4r_version.h"
+#include "net/community_browser.h"
 #include "net/relay_server.h"
 #include "net/rendezvous.h"
 #include "net/session.h"
@@ -223,6 +224,62 @@ TEST(updates_relay_holds_us_to_our_versions) {
     CHECK(s.host_via(at, "One", "", 0));
     run(s);
     CHECK(s.update_required() && s.update_required()->url == "https://example.org/ours");
+}
+
+TEST(community_gt4_public_session) {
+    rv::RelayServer server;
+    server.set_community("Weekend Club");
+    rv::CommunityRules rules;
+    rules.stock = true;
+    server.apply_rules(rules);
+    if (!test::on_free_port([&](u16 port) { return server.open(port); })) SKIP("no UDP sockets here");
+    const std::string at = "127.0.0.1:" + std::to_string(server.port());
+    rv::Session host, guest;
+    for (auto* player : {&host, &guest}) {
+        player->set_game_tag(net::game_tag());
+        player->set_game_version(net::this_version());
+        player->set_disc({"gt4-us", "GT4 US"});
+    }
+    const auto pump = [&](auto done) {
+        for (int t = 0; t < 6000; t += 2) {
+            server.step(0);
+            host.poll();
+            guest.poll();
+            if (done()) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        return false;
+    };
+    auto one = rv::CommunityIdentity::generate(), two = rv::CommunityIdentity::generate();
+    rules.access = rv::CommunityRules::Access::Approval;
+    rules.games = {"gt4r"};
+    rules.members = {one->player(), two->player()};
+    CHECK(server.apply_rules(rules));
+    CHECK(host.host_via(at, "One", "", 0));
+    host.set_profile(one, false);
+    CHECK(pump([&] { return host.can_list(); }));
+    rv::Settings settings;
+    settings.course = "tsukuba";
+    host.set_settings(settings);
+    host.list_publicly(true, 6);
+    rv::CommunityBrowser browser(at);
+    browser.identity = two;
+    CHECK(pump([&] {
+        browser.poll(guest);
+        return !browser.rooms.empty();
+    }));
+    if (browser.rooms.empty()) return;
+    CHECK(browser.name == "Weekend Club" && browser.rooms.front().course == "tsukuba");
+    CHECK(guest.join_code(at, "", "Two", "", 0, nullptr, {}, browser.rooms.front().id));
+    guest.set_profile(two, false);
+    CHECK(pump([&] { return guest.my_id() == 1; }));
+    CHECK(guest.session_code().empty());
+    CHECK(host.no_mods() && guest.no_mods() && browser.stock);
+    CHECK(!host.settings().allow_mods);
+    CHECK(pump([&] { return !guest.settings().allow_mods; }));
+    rules.bans[two->player()] = 0;
+    server.apply_rules(rules);
+    CHECK(pump([&] { return !guest.active() && host.players().size() == 1; }));
 }
 
 TEST(updates_relay_joins_our_own_line) {

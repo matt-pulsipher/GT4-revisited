@@ -666,7 +666,7 @@ the loopback.
 ### Versions and updates
 
 This game's version is its own (`project(GT4Revisited VERSION x.y.z)`, `gt4r_version.h`; `net::this_version()`), not the
-shared engine's. The update check (`net/version_check.*`, `app/updates.*`) asks the relay server which versions of **this
+shared engine's. The update check (`net/version_check.*`, `app/updates.*`) asks the official server which versions of **this
 game** it announces:
 
 - **The question**: the engine's version check (`net/update_check.h`) with our game tag: its VersionQuery (our version, the
@@ -677,7 +677,8 @@ game** it announces:
   id: that answer is not taken, and nothing is shown, as when nobody answers.
 - **When**: at startup when Settings > Disc & saves > *Check for updates* is *At startup* (the default) **and a server is
   set** (`[online] server`: `gt3r.gameversions.com` while absent, none when empty), and on *Check now*, which
-  asks the chosen server or else `gt3r.gameversions.com`. Scripted runs use only the kept answer unless
+  always asks `gt3r.gameversions.com`. The startup check uses that same address. Only an official
+  `update_source` is accepted for cached metadata. A custom relay can refuse a join without setting release links. Scripted runs use only the kept answer unless
   `GT4R_UPDATE_CHECK=1`. A game started by a launcher that installs its releases (`RECOMPLAUNCHER=1`: `started_by_launcher`)
   checks the same way and tells only *Update required to play online* (the dialog with OK alone, the home screen's notice);
   a newer release that online play does not need shows nothing, and Settings names the setting *Online version check* and
