@@ -1,5 +1,6 @@
 // Watching a replay: the controls (race/replay_view.h), the passes' settings and the cameras' focus.
 #include "race/sun_glare.h"
+#include "render/replay_depth.h"
 
 #include "base/config.h"
 #include "gt4r/formats/course/course_file.h"
@@ -158,6 +159,22 @@ TEST(camera_near_plane) {
     race::ViewPose a = chase, b = chase;
     a.near = 0.1f, b.near = 0.3f;
     CHECK_NEAR(race::blend_poses(a, b, 0.5f).near, 0.2, 1e-6);
+}
+
+TEST(replay_trackside_lens_depth) {
+    namespace render = gt3r::render;
+    race::ViewPose pose;
+    const float angle = 6 * 3.14159265f / 180;
+    pose.fov = race::shown_angle(angle);
+    pose.near = race::lens_near(angle);
+    const auto f = render::Frustum::symmetric(pose.fovy(16.f / 9), 16.f / 9);
+    auto depth = [&](float distance, bool clear) {
+        return render::replay_near(pose.near, pose.near, distance, f, pose.eye, pose.view,
+                                   [&](auto, auto, float, float) { return clear; });
+    };
+    CHECK(depth(20, true) == pose.near);
+    CHECK(depth(220, false) == pose.near);
+    CHECK(depth(220, true) > 3 * pose.near);
 }
 
 TEST(replay_effect_settings) {

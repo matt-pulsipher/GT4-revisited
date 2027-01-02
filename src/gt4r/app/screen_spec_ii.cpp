@@ -17,8 +17,8 @@ constexpr const char* kNotice[] = {
     "Gran Turismo 4 Spec II was originally created by TheAdmiester and the Spec II Mod contributors.",
     "Spec II in GT4 Revisited is an independent implementation of the game, not an emulator. "
     "It runs an adaptation of the original mod, not the original code on the disc.",
-    "If you encounter a bug while playing Spec II in GT4 Revisited, please report it to matt-pulsipher/GT4-Revisited on GitHub. "
-    "Please do not send these reports to TheAdmiester or the Spec II maintainers.",
+    "See the GT4 Revisited player guide on GitHub for known problems. "
+    "Please do not send reports about this adaptation to TheAdmiester or the Spec II maintainers.",
     "Your Spec II saves, replays and photos are kept separate from your other GT4 games.",
 };
 

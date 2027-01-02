@@ -2,6 +2,7 @@
 // game's own settings (volumes, units, the race display, the picture, the aids, the button configurations). Kept in config.ini and
 // applied at once, except where a row says when.
 
+#include "net/saved_servers.h"
 #include "gt4r/app/app.h"
 #include "gt4r/app/car_picker.h"
 #include "gt4r/campaign/campaign.h"
@@ -31,6 +32,8 @@
 #include "base/file.h"
 #include "base/log.h"
 #include "base/log_file.h"
+#include "base/diagnostics.h"
+#include "gt4r/save/save_library.h"
 #include "gt3r_version.h"
 #include "gt4r_version.h"
 #include "platform/document_tree.h"
@@ -326,7 +329,9 @@ private:
         }
     }
 
+    std::optional<gt3r::Diagnostics> diagnostics_;
     void build(App& app) {
+        if (diagnostics_ && (page_ != kDisc || !discs_known_ || saves_view_.folder != app.save_dir())) diagnostics_.reset();
         rows_.rows.clear();
         page_title_.clear();
         selected_mod_.clear();
@@ -856,12 +861,15 @@ private:
         camera_page_ = 0;
         rows_.heading("Races");
         config_row(app, "Views", "cameras", "race_views", {{"original", "Original views"}, {"all", "All"}}, "original");
+        config_row(app, "Look around", "cameras", "look_around",
+                   {{"original", "In-car and chase"}, {"all", "All views"}, {"all_car_visible", "All views (car visible)"}}, "original");
         config_row(app, "Camera shake", "cameras", "in_car_shake", {{"off", "Off"}, {"on", "Original"}}, "on");
         your_cameras(app, cams);
         rows_.heading("Replays");
         // (screen_race.cpp: on, the Replay Theater's and the photo drive's Select opens Gran Turismo 4's own photo pause, as the
         // original; off, it holds the replay still as every other replay's does, with our photo mode and the video export.)
         config_row(app, "Replay pause", "replays", "gt4_photo_pause", {{"on", "Original photo mode"}, {"off", "Photo mode and video export"}}, "on");
+        config_row(app, "Auto ghost", "replays", "auto_ghost", {{"off", "Off"}, {"latest", "Latest"}, {"best", "Best"}}, "off");
         const std::vector<std::pair<std::string, std::string>> drawn{{"off", "Off"}, {"on", "On"}};
         const bool full_lighting = app.effect_settings().use_full_lighting() &&
                                    app.gpu() && app.gpu()->cinema_supported() &&
@@ -1036,7 +1044,7 @@ private:
             if (d.mod == DiscMod::SpecII) {
                 rows_.info("Spec II was created by TheAdmiester and the Spec II Mod contributors.", "");
                 rows_.info("Spec II in GT4 Revisited is an independent implementation of the game, not an emulator.", "");
-                rows_.info("Please report bugs to matt-pulsipher/GT4-Revisited on GitHub.", "");
+                rows_.info("Player guide: github.com/matt-pulsipher/GT4-revisited", "");
             }
         }
         rows_.action("Open disc image", "ISO or CHD", "choose file", [a] { a->show_open_dialog(); });
@@ -1065,10 +1073,11 @@ private:
         rows_.heading("Online battle");
         {
             const std::string now = online_server(app.config());
-            std::vector<std::pair<std::string, std::string>> servers{{"", "None"}, {kOfferedServer, kOfferedServer}};
-            if (!now.empty() && now != kOfferedServer) servers.emplace_back(now, now);
+            std::vector<std::pair<std::string, std::string>> servers;
+            for (const gt3r::net::SavedServers saved(app.config()); const auto& address : saved.addresses)
+                servers.emplace_back(address, address.empty() ? "None" : address);
             rows_.pick("Relay server", servers, now, [a](const std::string& v) {
-                a->config().set("online", "server", v);
+                gt3r::net::SavedServers(a->config()).select(a->config(), v);
                 a->save_config();
             });
         }
@@ -1098,6 +1107,33 @@ private:
             rows_.action("Copy logs to clipboard", "", "copy", [this, log, before] { copy_logs(log, before); });
         }
         rows_.info("Settings file", app.config_path());
+        if (!diagnostics_) {
+            rows_.action("Export diagnostics", "Local ZIP", "preview", [this, a] {
+                const auto* disc = a->disc() ? &a->disc()->info() : nullptr;
+                diagnostics_.emplace(a->data_dir(), a->config(), a->vfs(), disc ? disc->serial : "", disc ? disc->version : "");
+                if (!disc) return;
+                save::SaveLibrary library(a->games_dir(), disc->product);
+                for (const auto& card : library.cards())
+                    diagnostics_->add_card(library.game_file(card), fs::path(card).filename().string());
+                diagnostics_->scan(a->games_dir() + "replays", gt3r::Diagnostics::Kind::GT4Replay);
+            });
+        } else {
+            auto& d = *diagnostics_;
+            rows_.action("Cancel export", "Nothing is uploaded", "cancel", [this] { diagnostics_.reset(); });
+            rows_.info("Build, disc, active mods, video settings and filtered logs", "");
+            if (d.choices.size() > 1)
+                rows_.choice("Attachment", d.choices, d.selected, [this](size_t i) { diagnostics_->selected = i; });
+            if (d.selected) rows_.info("Attachments may include player names.", "");
+            for (const auto& line : Ui::wrap(d.contents(), 560)) rows_.info(line, "");
+            rows_.action("Create local ZIP", "Data folder / diagnostics", "save", [this, a] {
+                const auto path = diagnostics_->write();
+                if (path.empty()) return say("Export failed. Check storage and the selected file.", true);
+                diagnostics_.reset();
+                select_label_ = "Export diagnostics";
+                say("Saved diagnostics/" + path.substr(path.find_last_of('/') + 1));
+                show(*a, a->data_dir() + "diagnostics");
+            });
+        }
         about_rows();
     }
 

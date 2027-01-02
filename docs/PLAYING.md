@@ -15,13 +15,12 @@ The menus omit demo replays, license demonstrations, two-player races and LAN ba
 Gran Turismo 4 Spec II was originally created by TheAdmiester and the Spec II Mod contributors.
 To play Spec II 1.10, apply the Spec II patch to your own image of the Online Public Test.
 GT4 Revisited includes neither the disc image nor the patch. The first time you open Spec II,
-read the notice and choose *I agree*. You can find the credits and issue tracker in *Settings > Disc & saves*.
+read the notice and choose *I agree*. You can find the credits and project information in *Settings > Disc & saves*.
 
 Spec II in GT4 Revisited is an independent implementation of the game, not an emulator.
 It runs an adaptation of the original mod, not the original code on the disc.
-If you encounter a bug while playing Spec II in GT4 Revisited, please report it to
-[matt-pulsipher/GT4-Revisited](https://github.com/matt-pulsipher/GT4-revisited/issues) on GitHub.
-Please do not send these reports to TheAdmiester or the Spec II maintainers.
+See [Known problems](#known-problems) for limitations of GT4 Revisited. Please do not
+send reports about this adaptation to TheAdmiester or the Spec II maintainers.
 
 GT4 Revisited intentionally restores the driver in the Jay Leno Tank Car '03 using
 [the driver on your Spec II disc](formats/spec_ii.md#assets). The steering wheel turns with the driver's
@@ -173,7 +172,7 @@ Circle confirm, Triangle and Square go back). In races, unless you change it:
 | Reverse | L1 | R | Triangle |
 | Change view | Triangle (Y), Select | C, Tab | Select |
 | Look back | right stick pressed | X | the direction buttons' Down; a touch screen's REAR (held) |
-| Look around (in-car and chase views) | right stick | Home, End, Page Up, Page Down | a finger dragged sideways on a touch screen, clear of the buttons |
+| Look around (in-car and chase views; every driving view with *Look around* set to *All views* or *All views (car visible)*) | right stick | Home, End, Page Up, Page Down | a finger dragged sideways on a touch screen, clear of the buttons |
 | Nitrous | R1 | F | R2 button (Controls: *Nitrous*); a touch screen's NOS |
 | The driving line (the B and A license tests, Prologue's lessons 1 to 25) | direction buttons' Down (*Gran Turismo 4* controls: R3) | | R3; a touch screen's racing line button |
 | Pause | Start | Escape, P | Start |
@@ -308,8 +307,11 @@ shows which renderer the app chose.
 - *Controls* covers both players, controller input while another window is active and Xbox controller
   support on Windows.
 - *Views & replays* controls the available views, camera shake and custom cameras. You can select a
-  replay pause mode and adjust heat haze, vignette, motion blur and depth of field. These changes apply
-  at race start and when you resume a paused race.
+  replay pause mode, turn on *Auto ghost* (*Off*, *Latest* or *Best*) to automatically save and reload
+  one ghost per license test or course and car under `replays/ghosts/`. *Latest* keeps the last valid run
+  for the next visit. *Best* replaces the saved ghost only when you improve your time. Both leave the current
+  visit's best lap available to the Analyzer and *Save Best Lap Replay*. You can also adjust heat haze, vignette,
+  motion blur and depth of field. These changes apply at race start and when you resume a paused race.
 - *Disc & saves* shows the current disc and its release status. *Known release* means the disc ID, version,
   game program and archive indexes match a release the app recognizes. *Modified release* means the program
   or an index differs for a recognized ID and version. *Unknown release* means the app has no match.
@@ -327,8 +329,8 @@ shows which renderer the app chose.
   *Previous log* give you access to app data and the last two sessions (`gt4r.log` and `gt4r.prev.log`).
   Logs omit your account name from paths. Check the last line after an unexpected exit.
 
-  *Check for updates* defaults to *At startup* and uses the selected relay server. Choose *Manually* to
-  check only on demand. *Check now* uses the default server if you chose *None*. The page lists the
+  *Check for updates* defaults to *At startup* and uses `gt3r.gameversions.com`. Choose *Manually* to
+  check only on demand. *None* skips startup checks. *Check now* always asks the official server. The page lists the
   installed version, latest version and minimum version for online play. A notice appears once per new
   release with *Download update*, *Later* and *Release notes*. Local and LAN play remain available.
   With `RECOMPLAUNCHER=1`, the launcher handles updates. *Online version check* only tells you when
@@ -369,6 +371,7 @@ depth_of_field = high    ; off | standard | high
 [cameras]
 race_views = original    ; original | all
 in_car_shake = on        ; on | off
+look_around = original   ; original (in-car and chase views) | all (every driving view) | all_car_visible (all views, own car stays drawn)
 last_view =              ; the last race's view (written by the game; with race_views = all, the next race starts in it;
                          ; one of your cameras: 1000 + its id)
 preview_course =         ; the camera editor's course, car and paint: the last race's (written by the game)
@@ -426,9 +429,7 @@ open until pending unlocks sync. RetroAchievements may show an
 [Unknown Emulator warning](https://docs.retroachievements.org/general/recomps-and-decomps#registering-your-user-agent)
 until it recognizes this app's name.
 
-Report problems specific to GT4 Revisited on the
-[project issue tracker](https://github.com/matt-pulsipher/GT4-revisited/issues).
-Include your disc region, game version and the name of the achievement.
+When testing a fix, note the disc region, game version and achievement name in your pull request.
 Keep login files and account details private.
 
 ## GT Mode campaigns
@@ -953,6 +954,7 @@ maker = Mazda                ; a maker of the game: its dealer sells the car (el
 year = 2026
 price = 31500                ; credits (the donor's when left out)
 category = tuning            ; normal | racing | tuning | concept
+roof = fixed                 ; fixed | convertible | open (omit to keep the donor's roof type)
 donor = impreza_wrx_sti_00   ; needed: every part the file leaves out is the donor's (gt4tool car <disc> lists the labels)
 model = rx8_03               ; optional: another car of the disc whose body and paints it has (else the donor's)
 engine_fits_donor = rx8_03   ; optional: another car of the disc whose NA/turbo/supercharger/intercooler upgrades
@@ -1157,6 +1159,14 @@ which the donor itself may not.
 category. For a road car with a removable spoiler, put the original spoiler only in the default body and model the
 stays from the boot surface to the `wing` mount in `wing_body`.
 The two roots can reuse unchanged meshes. GT4R does not identify a spoiler from mesh names.
+
+For a coupe built on a convertible donor, set `roof = fixed` in `[car]` to remove Arcade's roof choice and
+keep the closed body in races. Use `roof = convertible` for the Arcade choice. The open body appears in
+one- or two-car races outside dirt courses and split-screen battles. Use `roof = open` to request the open
+body even in a full field. Mod cars with this setting can still enter event halls.
+
+The body model needs an open version on the disc for the switch to be visible. A custom GLB stays the same
+with either roof choice. Driver visibility is independent of the roof setting.
 
 `[model] driver = no` hides the driver in races and replays, even on a borrowed body. `yes` keeps the usual driver.
 For a custom body, `[model] driver = left` or `right` sets the driver's side and takes precedence over
@@ -1542,8 +1552,10 @@ race each other, and the European, Japanese, Simplified Chinese and Traditional 
 Gran Turismo 4: Prologue has no such race. Leaving the lobby goes back to where it was opened.
 
 1. The first page connects. *Create session* and *Join with code* go through a relay server, for players who are not
-   on one network: the first time, the server's name is offered to confirm or change, and nothing is sent to any server
-   before that. *Host a race* opens a lobby on the local network (UDP port 47634, or one of the next three); *Join by
+   on one network. Under *Relay server*, use *Add server* to save an address shared by your group.
+   On [Community Servers](PUBLIC_LOBBIES.md) with discovery, *Browse public races* lists compatible open sessions.
+   New sessions start private. In *Race rules*, choose *List publicly* and confirm *Anyone on this server* to list one.
+   *Host a race* opens a lobby on the local network (UDP port 47634, or one of the next three); *Join by
    address* takes the host's address. Lobbies found on the local network are listed below the relay server: Cross joins one.
 2. The header shows the session code or direct address and who is waiting. Select copies the code or the host's
    address with its port. If the host has several addresses, choose the one to share.
@@ -1739,7 +1751,7 @@ places, L1 looks back, L2 and R2 are the cameras beside the cabin, Left and Righ
 Square changes the playback (without the race display, Dive, with it; on Prologue without the display, with it, with it and the pedals), Circle switches the music, L3 plays four times as fast (Dive cuts to the music, between all the cars; there Cross cuts),
 Select holds the picture, Start leaves. *Settings > Views & replays* has the depth of field, the vignette, the heat haze and the
 in-car camera's shake; its *Views* "All" adds a view without the mirror, the front bumper, a farther chase view and the course's
-cameras to the race's views. With the Modern or custom race controls the right stick looks around in the in-car and chase views (Controls' *Look left / right* and *Look ahead / behind*, the stick's whole axes, and *Look left* and *Look right* for buttons and keys, after *Look back*: each can be bound to something else or cleared, as any race control).
+cameras to the race's views. With the Modern or custom race controls the right stick looks around in the in-car and chase views, or in every driving view when *Settings > Views & replays > Look around* is *All views* (bonnet, roof, interior and bumper included); look back still overrides it (Controls' *Look left / right* and *Look ahead / behind*, the stick's whole axes, and *Look left* and *Look right* for buttons and keys, after *Look back*: each can be bound to something else or cleared, as any race control). *All views (car visible)* does the same and keeps the car body drawn when the analog turns into the rear half instead of hiding it; look back still applies the game's own body rules. In a two-player battle each player's own right stick looks around in that player's half, with the same setting.
 
 With the replay held still (Select), a thin line just above "Press SELECT to resume" shows the time against the replay's
 length: L2 and R2 step a frame back or on (held, they keep stepping), L1 jumps 10 seconds back and R1 5 seconds on, Circle
@@ -1796,6 +1808,12 @@ mirror_x = 0.5  mirror_y = 0.116  mirror_size = 1
 ```
 
 ## Photo mode (the free camera)
+
+On a keyboard, use your race keys for acceleration and braking (W/S by default)
+to move forward and back, and steering (A/D) to move sideways. Other actions
+use the menu keys. With the defaults, hold V to focus and press Enter to save.
+If a movement key overlaps another action, check the legend for its replacement.
+In the original GT4 viewfinder these four keys aim the camera instead.
 
 R3 opens it over a replay held still (Select), over the Replay Theater's and the photo drive's own photo mode, and over the
 race's pause in any race but an online one. Look for "R3 photo mode" at the top, or above or below the pause menu

@@ -340,6 +340,53 @@ TEST(save_mod_course_records) {
 // back from their slots and the credits from the garage file's header. An older game data file of
 // the same game is loaded as the program loads it, taking the garage file's serial and credits;
 // a garage file of another save is refused.
+TEST(save_interrupted_garage_replacement) {
+    const auto dir = std::filesystem::temp_directory_path() / "gt4r-interrupted-garage";
+    std::filesystem::remove_all(dir);
+    save::GameSave card(dir.string(), made_up_codes());
+    menu::GameState s = a_game(), loaded;
+    s.garage[1].used = true;
+    s.garage[1].record.emplace();
+    s.garage[1].record->set_odometer(777);
+    CHECK(card.save_new(s, "Game Data") == save::Result::Ok);
+    const std::string garage = card.folder() + "garage", staged = garage + ".new";
+    const auto game = host::read(card.folder() + "BASCUS-97328GAMEDATA");
+    s.money = 12345;
+    CHECK(game && card.save(s) == save::Result::Ok);
+    if (!game) return;
+    // The previous game data and a fully written next garage, as left by Android.
+    CHECK(host::write(card.folder() + "BASCUS-97328GAMEDATA", *game));
+    CHECK(host::rename(garage, staged));
+    const auto bytes = host::read(staged);
+    CHECK(bytes.has_value());
+    if (!bytes) return;
+    CHECK(card.load_summary(loaded) == save::Result::Ok && !host::exists(garage));
+    CHECK(card.load(loaded) == save::Result::Ok && loaded.money == 12345);
+    CHECK(loaded.garage.size() > 1 && loaded.garage[1].record && loaded.garage[1].record->odometer() == 777);
+    CHECK(host::read(garage) == bytes && !host::exists(staged));
+    CHECK(card.save(loaded) == save::Result::Ok);
+
+    // A live garage always wins. A damaged parked car or short file is not promoted.
+    Bytes damaged = *bytes;
+    damaged.at(0x40 + 0x500 + 0x100) ^= 0xff;
+    CHECK(host::write(staged, damaged));
+    CHECK(card.load(loaded) == save::Result::Ok && host::exists(staged));
+    CHECK(host::remove(garage));
+    CHECK(card.load_summary(loaded) != save::Result::Ok && !host::exists(garage));
+    CHECK(card.load(loaded) != save::Result::Ok && host::read(staged) == damaged);
+    // A complete staged garage from a different profile cannot replace this one.
+    save::GameSave other((dir / "other").string(), made_up_codes());
+    auto unrelated = a_game();
+    CHECK(other.save_new(unrelated, "Other") == save::Result::Ok);
+    const auto foreign = host::read(other.folder() + "garage");
+    CHECK(foreign && host::write(staged, *foreign));
+    CHECK(card.load(loaded) == save::Result::DifferentMemoryCard && host::read(staged) == foreign);
+    damaged.resize(64);
+    CHECK(host::write(staged, damaged));
+    CHECK(card.load(loaded) != save::Result::Ok && !host::exists(garage));
+    std::filesystem::remove_all(dir);
+}
+
 TEST(save_card_folder) {
     const std::string dir = (std::filesystem::temp_directory_path() / "gt4r-save-test-card").string();
     std::filesystem::remove_all(dir);

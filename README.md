@@ -4,8 +4,15 @@
 
 [**Download**](https://github.com/matt-pulsipher/GT4-revisited/releases/latest) ·
 [Supported discs](#discs) · [Player guide](docs/PLAYING.md) · [Publish your mod](docs/MODDING.md#publish-your-mod) · [How it works](#how-it-works) ·
-[Build from source](#building) · [Discord](https://discord.gg/BaxPA5DRA7) ·
-[Discussions](https://github.com/matt-pulsipher/GT4-revisited/discussions)
+[Build from source](#building) · [Discord announcements](https://discord.gg/BaxPA5DRA7)
+
+**Project and support** · This is the official GT4 Revisited repository, maintained by
+[Matthew Pulsipher](https://github.com/matt-pulsipher) with help from contributors.
+Revisited is free. I don’t accept donations. Fundraisers for third-party builds are independent of Revisited.
+
+I’m pausing public bug reports and feature requests to spend more of my spare time on the engine.
+[Pull requests](https://github.com/matt-pulsipher/GT4-revisited/pulls) are welcome. Thanks to everyone who has tested the game,
+reported bugs or contributed fixes. You can follow [releases](https://github.com/matt-pulsipher/GT4-revisited/releases) for updates.
 
 **Mods on GameBanana** · [GT4 Revisited](https://gamebanana.com/games/26837) ·
 [GT3 Revisited](https://gamebanana.com/games/26834) · [TT Revisited](https://gamebanana.com/games/26838)
@@ -91,8 +98,8 @@ in the GT4R menu. You can keep multiple careers and export a save back to a card
 
 To play **[Gran Turismo 4 Spec II 1.10](docs/PLAYING.md#gran-turismo-4-spec-ii)**, apply the
 Spec II patch to your own US Online Public Test image. Spec II was created by
-TheAdmiester and the Spec II Mod contributors. Report issues with this adaptation to
-[GT4 Revisited](https://github.com/matt-pulsipher/GT4-revisited/issues).
+TheAdmiester and the Spec II Mod contributors. For this adaptation, see the
+[GT4 Revisited player guide](docs/PLAYING.md#gran-turismo-4-spec-ii).
 
 ## How it works
 
@@ -120,9 +127,8 @@ cmake --build build -j
 
 ## Contributing
 
-[Report a bug](https://github.com/matt-pulsipher/GT4-revisited/issues/new?template=bug_report.yml)
-with your build version, device, disc ID and steps to reproduce it. For gameplay differences,
-include the event, car and course.
+For a fix, include your build version, device, disc ID, steps to reproduce the problem and
+how you tested the change in your pull request. For gameplay differences, include the event, car and course.
 
 Keep original game code, disc files and extracted assets out of issues and pull requests.
 

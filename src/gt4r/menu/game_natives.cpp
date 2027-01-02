@@ -2135,7 +2135,7 @@ void install_game_natives(Runtime& rt, script::Module& menu) {
             const ByteSpan r = row(a);
             return number(r.size() > 0x11 && r[0x11] >= 100);
         });
-        // (Ours: a mod's car takes its type from its donor, and type 2 only keeps the driver and the open body in a full field here:
+        // (Ours: a mod car inherits its donor's type unless [car] roof overrides it. Type 2 only keeps the driver and the open body in a full field here:
         // the menus' limits for those cars, no event halls and a grid of two, are the disc's cars' alone.)
         static_fn(*cls, "GetOpenModelType", [row, d](Vm&, const Value&, Args a) {
             const ByteSpan r = row(a);

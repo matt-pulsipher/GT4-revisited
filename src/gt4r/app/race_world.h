@@ -499,7 +499,7 @@ public:
     // 0x33FD88: the course's own lists and flags for it, its far plane half as far), -1 the race's one view. `covered`: a display
     // covers the whole picture (race/covered_picture.h); `needed`: the next frame may freeze it for a dissolve.
     void render(Ui& ui, const SDL_FRect& rect, std::span<const race::CarState> cars, const race::ViewPose& pose, size_t focus, int hidden, int half = -1,
-                bool covered = false, bool needed = false);
+                bool covered = false, bool needed = false, bool trackside = false);
     // Whether the last render drew its picture (not `covered`).
     bool picture_drawn() const { return covered_.drawn(); }
     // The rear-view mirror in `rect`: from `pose` (the in-car view) looking back, mirrored; the course
