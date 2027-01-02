@@ -1130,3 +1130,39 @@ TEST(disc_spec_ii_garage_driven_flipped_ties) {
     CHECK(after == original);
     CHECK(f.clean());
 }
+
+// Special Conditions reuses the course page. Inspect the fade too: after settle() the script has already replaced the old count.
+TEST(disc_spec_ii_event_lap_transition) {
+    Disc* disc = test::spec_ii_disc();
+    if (!disc) SKIP("needs Gran Turismo 4 Spec II (GT4R_DISC)");
+    Played p(*disc, "event-laps");
+    if (!p) { CHECK(false); return; }
+    Flow& f = p.f();
+    CHECK(to_map(f));
+    f.map_focus("Rally");
+    using K = menu::Key;
+    f.press({K::Accept});
+    for (int i = 0; i < 8; ++i) f.press({K::Down});
+    const auto enter = [&](const std::string& event, int laps) {
+        f.press({K::Accept});
+        const auto* title = widget_in(f, "EventInfoDialog", "label");
+        CHECK(title && title->data.text("text") == event);
+        f.rt->key(K::Accept);
+        const std::string expected = "No. of laps: " + std::to_string(laps) + " laps";
+        std::string first, last;
+        for (int i = 0; i < 90; ++i) {
+            f.frames(1);
+            if (const auto* score = widget_in(f, "EventCourseRoot", "score")) {
+                last = score->data.text("text");
+                if (first.empty()) first = last;
+            }
+        }
+        CHECK(f.page() == "EventCourseRoot");
+        CHECK(first == expected && last == expected);
+    };
+    enter("Tsukuba Wet Race (Easy)", 3);
+    f.press({K::Cancel, K::Up, K::Up, K::Up});
+    enter("George V Rally (Easy)", 2);
+    f.press({K::Cancel, K::Down, K::Down, K::Down});
+    enter("Tsukuba Wet Race (Easy)", 3);
+}

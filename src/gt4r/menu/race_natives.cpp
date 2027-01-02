@@ -167,10 +167,6 @@ QuickWork& quick_work(GameState& game) {
     return *game.quick_work;
 }
 
-void publish_laps(GameState& game, int laps) {
-    if (laps > 0) quick_work(game).set("Laps", laps);
-}
-
 std::string quick_project(const std::string& sequence) {
     static const std::map<std::string, std::string> by_sequence = {
         {"single_race", "quick-arcade"},       {"time_trial", "quick-tt"},       {"solo_event", "quick-event"}, {"championship", "quick-championship"},
