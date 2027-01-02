@@ -309,7 +309,9 @@ shows which renderer the app chose.
   support on Windows.
 - *Views & replays* controls the available views, camera shake and custom cameras. You can select a
   replay pause mode, turn on *Auto ghost* (*Off*, *Latest* or *Best*) to automatically save and reload
-  one ghost per license test or course and car under `replays/ghosts/`, and adjust heat haze, vignette,
+  one ghost per license test or course and car under `replays/ghosts/`. *Latest* keeps the last valid run
+  for the next visit. *Best* replaces the saved ghost only when you improve your time. Both leave the current
+  visit's best lap available to the Analyzer and *Save Best Lap Replay*. You can also adjust heat haze, vignette,
   motion blur and depth of field. These changes apply at race start and when you resume a paused race.
 - *Disc & saves* shows the current disc and its release status. *Known release* means the disc ID, version,
   game program and archive indexes match a release the app recognizes. *Modified release* means the program

@@ -79,37 +79,37 @@ TEST(auto_ghost_save_and_load_modes) {
 
     // Off writes nothing.
     const Bytes run1 = fake_payload(10'500, 0x11);
-    CHECK(!save_auto_ghost(dir, key, AutoGhostMode::Off, run1, 10'500, read_fake_time));
+    CHECK(save_auto_ghost(dir, key, AutoGhostMode::Off, run1, 10'500, read_fake_time) == AutoGhostResult::Failed);
     CHECK(!load_auto_ghost(dir, key).has_value());
 
     // Invalid inputs write nothing.
-    CHECK(!save_auto_ghost(dir, key, AutoGhostMode::Latest, {}, 10'500, read_fake_time));
-    CHECK(!save_auto_ghost(dir, key, AutoGhostMode::Latest, run1, 0, read_fake_time));
+    CHECK(save_auto_ghost(dir, key, AutoGhostMode::Latest, {}, 10'500, read_fake_time) == AutoGhostResult::Failed);
+    CHECK(save_auto_ghost(dir, key, AutoGhostMode::Latest, run1, 0, read_fake_time) == AutoGhostResult::Failed);
 
     // Latest writes the first run and always overwrites, even with a slower run.
-    CHECK(save_auto_ghost(dir, key, AutoGhostMode::Latest, run1, 10'500, read_fake_time));
+    CHECK(save_auto_ghost(dir, key, AutoGhostMode::Latest, run1, 10'500, read_fake_time) == AutoGhostResult::Written);
     CHECK(load_auto_ghost(dir, key) == run1);
 
     const Bytes run2_slower = fake_payload(11'800, 0x22);
-    CHECK(save_auto_ghost(dir, key, AutoGhostMode::Latest, run2_slower, 11'800, read_fake_time));
+    CHECK(save_auto_ghost(dir, key, AutoGhostMode::Latest, run2_slower, 11'800, read_fake_time) == AutoGhostResult::Written);
     CHECK(load_auto_ghost(dir, key) == run2_slower);
 
     // Best keeps an existing faster or equal ghost, and replaces only when strictly faster.
     const Bytes run3_slower = fake_payload(12'400, 0x33);
-    CHECK(!save_auto_ghost(dir, key, AutoGhostMode::Best, run3_slower, 12'400, read_fake_time));
+    CHECK(save_auto_ghost(dir, key, AutoGhostMode::Best, run3_slower, 12'400, read_fake_time) == AutoGhostResult::Kept);
     CHECK(load_auto_ghost(dir, key) == run2_slower);
 
     const Bytes run4_equal = fake_payload(11'800, 0x44);
-    CHECK(!save_auto_ghost(dir, key, AutoGhostMode::Best, run4_equal, 11'800, read_fake_time));
+    CHECK(save_auto_ghost(dir, key, AutoGhostMode::Best, run4_equal, 11'800, read_fake_time) == AutoGhostResult::Kept);
     CHECK(load_auto_ghost(dir, key) == run2_slower);
 
     const Bytes run5_faster = fake_payload(9'900, 0x55);
-    CHECK(save_auto_ghost(dir, key, AutoGhostMode::Best, run5_faster, 9'900, read_fake_time));
+    CHECK(save_auto_ghost(dir, key, AutoGhostMode::Best, run5_faster, 9'900, read_fake_time) == AutoGhostResult::Written);
     CHECK(load_auto_ghost(dir, key) == run5_faster);
 
     // Best overwrites a corrupt or unreadable existing file.
     const std::string path = auto_ghost_path(dir, key);
     CHECK(host::write(path, Bytes{0x01, 0x02}));
-    CHECK(save_auto_ghost(dir, key, AutoGhostMode::Best, run2_slower, 11'800, read_fake_time));
+    CHECK(save_auto_ghost(dir, key, AutoGhostMode::Best, run2_slower, 11'800, read_fake_time) == AutoGhostResult::Written);
     CHECK(load_auto_ghost(dir, key) == run2_slower);
 }

@@ -33,8 +33,8 @@ using AutoGhostTimeFn = std::function<std::optional<s64>(ByteSpan)>;
 
 // Writes `data` (encoded GhostData / Demonstration bytes for `time_ms`) according to `mode`.
 // In Best mode, keeps any existing ghost whose parsed time is <= `time_ms`.
-// Returns true when the file was written.
-bool save_auto_ghost(const std::string& data_dir, const std::string& key, AutoGhostMode mode, ByteSpan data, s64 time_ms,
-                     const AutoGhostTimeFn& existing_time = {});
+enum class AutoGhostResult { Written, Kept, Failed };
+AutoGhostResult save_auto_ghost(const std::string& data_dir, const std::string& key, AutoGhostMode mode, ByteSpan data, s64 time_ms,
+                                const AutoGhostTimeFn& existing_time);
 
 } // namespace gt4r::save

@@ -87,6 +87,7 @@ def main():
         assert loaded_ms(log_latest_slow) == fast_t, f"Latest mode did not reload prior ghost ({fast_t} ms)\n{log_latest_slow[-1500:]}"
         slow_t = saved_ms(log_latest_slow)
         assert slow_t is not None and slow_t > fast_t, f"Latest mode did not save slower run (fast={fast_t}, slow={slow_t})\n{log_latest_slow[-1500:]}"
+        assert f"best lap {fast_t} ms" in log_latest_slow, "Latest replaced the manual best lap"
         assert ghost.read_bytes() != fast_bytes, "Latest mode did not update ghost bytes"
 
         # 5. Next visit under Latest: reloads the slower latest run.

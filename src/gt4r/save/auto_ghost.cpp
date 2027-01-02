@@ -72,18 +72,19 @@ std::optional<Bytes> load_auto_ghost(const std::string& data_dir, const std::str
     return host::read(path);
 }
 
-bool save_auto_ghost(const std::string& data_dir, const std::string& key, AutoGhostMode mode, ByteSpan data, s64 time_ms,
-                     const AutoGhostTimeFn& existing_time) {
-    if (mode == AutoGhostMode::Off || data_dir.empty() || key.empty() || data.empty() || time_ms <= 0) return false;
+AutoGhostResult save_auto_ghost(const std::string& data_dir, const std::string& key, AutoGhostMode mode, ByteSpan data, s64 time_ms,
+                                const AutoGhostTimeFn& existing_time) {
+    if (mode == AutoGhostMode::Off || data_dir.empty() || key.empty() || data.empty() || time_ms <= 0) return AutoGhostResult::Failed;
     const std::string dir = strip_trailing_slash(data_dir) + "/replays/ghosts";
     const std::string path = dir + "/" + key + ".ghost";
-    if (mode == AutoGhostMode::Best && existing_time) {
+    if (mode == AutoGhostMode::Best) {
+        if (!existing_time) return AutoGhostResult::Failed;
         if (const std::optional<Bytes> prev = host::read(path)) {
-            if (const std::optional<s64> prev_ms = existing_time(*prev); prev_ms && *prev_ms > 0 && time_ms >= *prev_ms) return false;
+            if (const std::optional<s64> prev_ms = existing_time(*prev); prev_ms && *prev_ms > 0 && time_ms >= *prev_ms) return AutoGhostResult::Kept;
         }
     }
-    if (!host::make_dirs(dir)) return false;
-    return host::write_safely(path, data);
+    if (!host::make_dirs(dir)) return AutoGhostResult::Failed;
+    return host::write_safely(path, data) ? AutoGhostResult::Written : AutoGhostResult::Failed;
 }
 
 } // namespace gt4r::save
